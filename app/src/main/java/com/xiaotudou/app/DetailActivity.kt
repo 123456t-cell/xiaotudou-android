@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Bundle
@@ -76,7 +79,8 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var fsSpeed: TextView
     private lateinit var fsQuality: TextView
     private lateinit var fsCtrlBox: LinearLayout
-    private lateinit var fsLock: TextView
+    private lateinit var fsLock: FrameLayout
+    private lateinit var lockIcon: LockIcon
     private lateinit var fsTop: LinearLayout
     private lateinit var netTip: TextView
     private lateinit var pvCtrl: LinearLayout
@@ -138,6 +142,10 @@ class DetailActivity : AppCompatActivity() {
                     saveProgress()
                 }
                 if (isLandscape()) updateFsBar()
+                if (::danmaku.isInitialized) {
+                    danmaku.playing = player.isPlaying
+                    danmaku.setPosition(p)
+                }
             }
             handler.postDelayed(this, 400)
         }
@@ -204,6 +212,8 @@ class DetailActivity : AppCompatActivity() {
             textSizeSp = prefs.getFloat("dm.size", 15f)
             alphaPct = prefs.getFloat("dm.alpha", 0.92f)
             areaPct = prefs.getFloat("dm.area", 0.52f)
+            laneGap = prefs.getFloat("dm.gap", 1.55f)
+            densityPct = prefs.getFloat("dm.density", 1f)
         }
         playerBox.addView(danmaku)
         dmOn = danmaku.dmEnabled
@@ -356,18 +366,19 @@ class DetailActivity : AppCompatActivity() {
         dmPill.text = if (dmOn) "弹" else "弹幕关"
 
         // 左中锁：和 iOS 一样，锁上后只留这一个按钮，点一下解锁
-        fsLock = TextView(this).apply {
-            text = "🔓"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
-            background = rounded(Color.argb(0x30, 255, 255, 255), dp(7f))
-            layoutParams = FrameLayout.LayoutParams(dp(40), dp(26)).apply {
-                leftMargin = dp(16)
+        fsLock = FrameLayout(this).apply {
+            background = rounded(Color.argb(0x38, 255, 255, 255), dp(9f))
+            layoutParams = FrameLayout.LayoutParams(dp(42), dp(28)).apply {
+                leftMargin = dp(14)
                 gravity = Gravity.CENTER_VERTICAL
             }
             setOnClickListener { toggleFsLock() }
         }
+        lockIcon = LockIcon(this).apply {
+            opened = true
+            layoutParams = FrameLayout.LayoutParams(dp(15), dp(18), Gravity.CENTER)
+        }
+        fsLock.addView(lockIcon)
         fs.addView(fsLock)
 
         fsCtrlBox = LinearLayout(this).apply {
@@ -574,6 +585,9 @@ class DetailActivity : AppCompatActivity() {
                 pvPlay.text = if (isPlaying) "❚❚" else "▶"
                 if (::fsPlay.isInitialized) fsPlay.text = if (isPlaying) "❚❚" else "▶"
                 bigPlay.visibility = if (isPlaying || isLandscape()) View.GONE else View.VISIBLE
+                // 播放期间常亮，暂停 2 秒后放开（暂停久了也别一直亮着）
+                handler.removeCallbacks(screenOnOff)
+                if (isPlaying) keepScreenOn(true) else handler.postDelayed(screenOnOff, 2000)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -618,6 +632,13 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private var bufferingSince = 0L
+
+    private fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private val screenOnOff = Runnable { keepScreenOn(false) }
 
     private val bufferingWatch = Runnable {
         if (!::player.isInitialized) return@Runnable
@@ -859,7 +880,11 @@ class DetailActivity : AppCompatActivity() {
             if (::episodes.isInitialized) updateFsTexts()
             exitSystemBars()
             if (locked) { locked = false }
-            if (::fsLock.isInitialized) { fsLock.text = "🔓"; fsLock.alpha = 1f }
+            if (::lockIcon.isInitialized) lockIcon.opened = true
+            if (::fsLock.isInitialized) {
+                fsLock.alpha = 1f
+                fsLock.background = rounded(Color.argb(0x38, 255, 255, 255), dp(9f))
+            }
             if (::fsCtrlBox.isInitialized) { fsCtrlBox.visibility = View.VISIBLE; fsCtrlBox.alpha = 1f }
             if (::fsTop.isInitialized) fsTop.visibility = View.VISIBLE
         }
@@ -902,38 +927,58 @@ class DetailActivity : AppCompatActivity() {
 
     /** ⤢ / 转手机都走这里：把详情页就地转成横屏全屏，播放器不重建 */
     private fun enterFull() {
-        locked = false
+        resetLockUi()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
 
-    /** 横屏 ‹ 或系统转回竖屏：回到详情页，播放继续 */
+    /** 横屏 ‹ 或返回键：回到详情页，播放继续 */
     private fun exitFull() {
-        locked = false
+        resetLockUi()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    private fun resetLockUi() {
+        locked = false
+        handler.removeCallbacks(fadeLockRun)
+        if (::lockIcon.isInitialized) lockIcon.opened = true
+        if (::fsLock.isInitialized) {
+            fsLock.alpha = 1f
+            fsLock.background = rounded(Color.argb(0x38, 255, 255, 255), dp(9f))
+        }
+        if (::fsCtrlBox.isInitialized) {
+            fsCtrlBox.visibility = View.VISIBLE
+            fsCtrlBox.alpha = 1f
+        }
+        if (::fsTop.isInitialized) {
+            fsTop.visibility = View.VISIBLE
+            fsTop.alpha = 1f
+        }
     }
 
     /** 和 iOS 一样的锁：锁上只留锁按钮，其它控件全部隐藏 */
     private fun toggleFsLock() {
         locked = !locked
-        fsLock.text = if (locked) "🔒" else "🔓"
+        lockIcon.opened = !locked
+        fsLock.background = rounded(
+            if (locked) Color.argb(0xB0, 10, 132, 255) else Color.argb(0x38, 255, 255, 255),
+            dp(9f)
+        )
         fsCtrlBox.visibility = if (locked) View.GONE else View.VISIBLE
         if (::fsTop.isInitialized) fsTop.visibility = if (locked) View.GONE else View.VISIBLE
         if (::bigPlay.isInitialized) bigPlay.visibility = View.GONE
-        requestedOrientation = if (!locked) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR
-        } else if (isLandscape()) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-        // 控件隐藏 3 秒后锁按钮也淡出，点屏幕任意处再出现
+        // 控件隐藏 2.5 秒后锁按钮也淡出到半透明，点屏幕任意处恢复
+        handler.removeCallbacks(fadeLockRun)
         if (locked) {
-            handler.postDelayed({ if (locked) fsLock.alpha = 0.25f }, 2500)
+            fsLock.alpha = 1f
+            handler.postDelayed(fadeLockRun, 2500)
         } else {
             fsLock.alpha = 1f
             fsCtrlBox.alpha = 1f
+            if (::fsTop.isInitialized) fsTop.alpha = 1f
         }
     }
+
+    private val fadeLockRun = Runnable { if (locked && ::fsLock.isInitialized) fsLock.alpha = 0.45f }
 
     private fun updateFsTexts() {
         if (!::fsTitle.isInitialized) return
@@ -1066,7 +1111,7 @@ class DetailActivity : AppCompatActivity() {
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
         val labels = speeds.map { if (it == 1f) "1.0×（正常）" else "${it}×" }
         showList("播放速度", labels) { i ->
-            player.setPlaybackSpeed(speeds[i])
+            applySpeed(speeds[i])
             if (::fsSpeed.isInitialized) fsSpeed.text = "倍速 ${if (speeds[i] == 1f) "1.0" else speeds[i].toString()}×"
         }
     }
@@ -1142,12 +1187,21 @@ class DetailActivity : AppCompatActivity() {
         if (!::player.isInitialized) return@Runnable
         longPress = true
         baseSpeed = player.playbackParameters.speed.let { if (it > 0f) it else 1f }
-        player.setPlaybackSpeed(baseSpeed * 2f)
+        applySpeed(baseSpeed * 2f)
         showHud("2× 快进中")
     }
 
     private fun setupGesture() {
         ghost.setOnTouchListener { _, e ->
+            // 锁定后手势全部失效，只允许点一下把锁按钮点亮
+            if (locked) {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN && ::fsLock.isInitialized) {
+                    handler.removeCallbacks(fadeLockRun)
+                    fsLock.alpha = 1f
+                    handler.postDelayed(fadeLockRun, 2500)
+                }
+                return@setOnTouchListener true
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x
@@ -1221,7 +1275,7 @@ class DetailActivity : AppCompatActivity() {
                     handler.removeCallbacks(longPressRun)
                     if (longPress) {
                         longPress = false
-                        if (::player.isInitialized) player.setPlaybackSpeed(baseSpeed)
+                        applySpeed(baseSpeed)
                         hideHud()
                     } else if (!moved) {
                         val now = System.currentTimeMillis()
@@ -1295,6 +1349,14 @@ class DetailActivity : AppCompatActivity() {
         if (::hud.isInitialized) hud.visibility = View.GONE
     }
 
+    /** 统一处理倍速：播放器 + 弹幕流速一起变 */
+    private fun applySpeed(mult: Float) {
+        if (!::player.isInitialized) return
+        val m = if (mult <= 0f) 1f else mult
+        player.setPlaybackSpeed(m)
+        if (::danmaku.isInitialized) danmaku.speedScale = m
+    }
+
     // ---- 弹幕：按集自动匹配 + 手动搜
 
     private fun toggleDm() {
@@ -1356,6 +1418,14 @@ class DetailActivity : AppCompatActivity() {
             danmaku.areaPct = v / 100f
             prefs.edit().putFloat("dm.area", v / 100f).apply()
         })
+        panel.addView(dmSlider("行距", 1.2f, 2.6f, danmaku.laneGap, "x") { v ->
+            danmaku.laneGap = v
+            prefs.edit().putFloat("dm.gap", v).apply()
+        })
+        panel.addView(dmSlider("密度", 30f, 100f, danmaku.densityPct * 100f, "%") { v ->
+            danmaku.densityPct = v / 100f
+            prefs.edit().putFloat("dm.density", v / 100f).apply()
+        })
         panel.addView(View(this).apply {
             setBackgroundColor(Color.argb(0x1F, 255, 255, 255))
             layoutParams = LinearLayout.LayoutParams(
@@ -1416,7 +1486,7 @@ class DetailActivity : AppCompatActivity() {
             setTextColor(accent)
             textSize = 12f
             gravity = Gravity.END
-            text = "${cur.roundToInt()}$unit"
+            text = dmValText(cur, unit)
         }
         head.addView(valTv, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1431,7 +1501,7 @@ class DetailActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
                     val v = min + (max - min) * p / 100f
-                    valTv.text = "${v.roundToInt()}$unit"
+                    valTv.text = dmValText(v, unit)
                     if (fromUser) onChange(v)
                 }
 
@@ -1442,6 +1512,12 @@ class DetailActivity : AppCompatActivity() {
         row.addView(sb, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return row
+    }
+
+    private fun dmValText(v: Float, unit: String): String = when (unit) {
+        "x" -> String.format(Locale.US, "%.2f×", v)
+        "sp" -> "${v.roundToInt()} sp"
+        else -> "${v.roundToInt()}%"
     }
 
     private fun searchDm(kw: String) {
@@ -1589,5 +1665,50 @@ class DetailActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         if (::player.isInitialized) player.release()
         super.onDestroy()
+    }
+}
+
+/** 横屏锁图标：自绘描边锁，关=合上，开=锁梁抬起右移 */
+private class LockIcon(context: Context) : View(context) {
+    var opened = true
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val bodyW = w * 0.74f
+        val bodyH = h * 0.40f
+        val bodyLeft = (w - bodyW) / 2f
+        val bodyTop = h - bodyH
+        val corner = bodyW * 0.16f
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = w * 0.11f
+        p.color = Color.WHITE
+
+        canvas.drawRoundRect(
+            RectF(bodyLeft, bodyTop, bodyLeft + bodyW, bodyTop + bodyH),
+            corner, corner, p
+        )
+
+        val arcR = bodyW * 0.28f
+        val cx = if (opened) w / 2f + bodyW * 0.34f else w / 2f
+        val top = bodyTop - arcR * 2f - bodyH * 0.10f
+        canvas.drawArc(RectF(cx - arcR, top, cx + arcR, top + arcR * 2f), 180f, 180f, false, p)
+        canvas.drawLine(cx - arcR, top + arcR, cx - arcR, bodyTop + bodyH * 0.05f, p)
+        canvas.drawLine(cx + arcR, top + arcR, cx + arcR, bodyTop + bodyH * 0.05f, p)
+
+        p.style = Paint.Style.FILL
+        canvas.drawCircle(w / 2f, bodyTop + bodyH * 0.40f, w * 0.075f, p)
     }
 }

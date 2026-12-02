@@ -168,6 +168,7 @@ class DanmakuView(context: Context) : View(context) {
         set(value) {
             field = value
             reset()
+            invalidate()
         }
 
     var dmEnabled = true
@@ -178,13 +179,36 @@ class DanmakuView(context: Context) : View(context) {
         }
 
     var playing = true
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** 弹幕流动速度倍率，跟随播放倍速 */
+    var speedScale = 1f
+
+    /** 行距倍率，1.55 为默认行高 */
+    var laneGap = 1.55f
+
+    /** 同屏行数占可用区域的比例，越小越稀 */
+    var densityPct = 1f
+
     var textSizeSp = 15f
         set(value) {
             field = value
             laneCursor = 0
+            invalidate()
         }
     var alphaPct = 0.92f
+        set(value) {
+            field = value
+            invalidate()
+        }
     var areaPct = 0.52f
+        set(value) {
+            field = value
+            invalidate()
+        }
     var durationSec = 8.5f
 
     private val fill = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -246,11 +270,12 @@ class DanmakuView(context: Context) : View(context) {
         )
 
     private val laneHeight: Float
-        get() = sizePx * 1.55f
+        get() = sizePx * laneGap
 
     private fun laneCount(): Int {
         if (height <= 0) return 0
-        return ((height * areaPct - sizePx) / laneHeight).toInt().coerceAtLeast(1)
+        val raw = ((height * areaPct - sizePx) / laneHeight).toInt().coerceAtLeast(1)
+        return (raw * densityPct).toInt().coerceAtLeast(1)
     }
 
     private fun spawn(dm: DanmakuClient.Dm) {
@@ -299,7 +324,7 @@ class DanmakuView(context: Context) : View(context) {
         val dt = if (lastFrameNs == 0L) 0f else min((now - lastFrameNs) / 1_000_000_000f, 0.12f)
         lastFrameNs = now
 
-        if (playing) smoothPos += dt.toDouble() * 1000.0
+        if (playing) smoothPos += dt.toDouble() * 1000.0 * speedScale
 
         while (cursor < items.size && items[cursor].time * 1000.0 <= smoothPos) {
             spawn(items[cursor])
@@ -315,7 +340,7 @@ class DanmakuView(context: Context) : View(context) {
         val it = active.iterator()
         while (it.hasNext()) {
             val f = it.next()
-            if (playing) f.x -= f.speed * dt
+            if (playing) f.x -= f.speed * dt * speedScale
             if (f.x + f.width < -sizePx) {
                 it.remove()
                 continue
