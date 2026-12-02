@@ -36,8 +36,8 @@ object Mtq {
     @Volatile
     private var cfg: JSONObject? = null
 
-    /** vid → 选中线路的每一集（集名 + 原始地址 + 解析器） */
-    private val epsCache = ConcurrentHashMap<String, List<EpUrl>>()
+    /** vid → 全部线路，按优先级从高到低（4K 在最前），每条线路是「集 → 地址」 */
+    private val epsCache = ConcurrentHashMap<String, List<List<EpUrl>>>()
 
     private data class EpUrl(
         val title: String,
@@ -206,30 +206,41 @@ object Mtq {
             content = info.optString("vod_blurb", "").ifEmpty { info.optString("vod_content", "") }
         )
 
-        // 每条播放线路是一串「第N集$地址#第N集$地址」，挑一条能播的
+        // 每条线路是一串「第N集$地址#第N集$地址」，全部收下并按优先级排序，开播时逐条回退
         val players = info.optJSONArray("vod_url_with_player")
-        var best: List<EpUrl>? = null
-        var bestScore = Int.MAX_VALUE
+        val lines = ArrayList<List<EpUrl>>()
         if (players != null) {
             for (i in 0 until players.length()) {
                 val p = players.optJSONObject(i) ?: continue
                 val eps = splitEps(p.optString("url", ""), p.optString("parse_api", ""),
                     p.optString("code", ""), p.optString("name", ""))
-                if (eps.isEmpty()) continue
-                val score = if (eps.all { it.url.startsWith("http") && (it.url.contains(".m3u8") || it.url.contains(".mp4")) }) 0
-                else if (eps.all { it.parse.contains("?url=") }) 1
-                else 9
-                if (score < bestScore) {
-                    bestScore = score
-                    best = eps
-                }
-                if (score == 0) break
+                if (eps.isNotEmpty()) lines.add(eps)
             }
         }
-        val eps = best ?: emptyList()
-        if (eps.isNotEmpty()) epsCache[id] = eps
-        val out = eps.mapIndexed { i, e -> Wencai.Ep(i.toString(), e.title.ifEmpty { "第${i + 1}集" }) }
+        lines.sortBy(::lineRank)
+        if (lines.isNotEmpty()) epsCache[id] = lines
+        val longest = lines.maxByOrNull { it.size } ?: emptyList()
+        val out = longest.mapIndexed { i, e ->
+            val t = e.title
+            val title = when {
+                longest.size == 1 -> t.ifEmpty { "正片" }
+                t.startsWith("第") || t.endsWith("集") -> t
+                else -> "第${i + 1}集"
+            }
+            Wencai.Ep(i.toString(), title)
+        }
         vod to out
+    }
+
+    /** 0 = 内置 4K（ZJ），1 = 直链 m3u8，2 = 需要解析器的加密线路，3 = 其它 */
+    private fun lineRank(eps: List<EpUrl>): Int {
+        val c = eps.first().code.lowercase()
+        return when {
+            c == "zijianm3u8" -> 0
+            eps.all { it.url.startsWith("http") && (it.url.contains(".m3u8") || it.url.contains(".mp4")) } -> 1
+            eps.all { it.parse.contains("?url=") } -> 2
+            else -> 3
+        }
     }
 
     private fun splitEps(raw: String, parse: String, code: String, lineName: String): List<EpUrl> {
@@ -271,10 +282,14 @@ object Mtq {
     }
 
     suspend fun playTracks(nid: String, vid: String): List<Wencai.Track> = withContext(Dispatchers.IO) {
-        val eps = epsCache[vid] ?: throw IOException("请重新打开详情页")
+        val lines = epsCache[vid] ?: throw IOException("请重新打开详情页")
         val i = nid.toIntOrNull() ?: 0
-        val e = eps.getOrNull(i) ?: throw IOException("没有这一集")
-        val url = resolve(e) ?: throw IOException("这一集没有可用线路")
-        listOf(Wencai.Track(0, url))
+        // 4K 优先，解析失败就换下一条线路，全挂才算失败
+        for (line in lines) {
+            val e = line.getOrNull(i) ?: continue
+            val url = resolve(e) ?: continue
+            return@withContext listOf(Wencai.Track(0, url))
+        }
+        throw IOException("这一集没有可用线路")
     }
 }
