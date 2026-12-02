@@ -17,7 +17,10 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        render()
+    }
 
+    private fun render() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -55,14 +58,33 @@ class SettingsActivity : AppCompatActivity() {
 
         page.addView(section("当前接口"))
         page.addView(card {
-            addView(kvRow("使用中", "文采|秒播"))
+            addView(kvRow("使用中", Source.name()))
             addView(divider())
-            addView(kvRow("内置源数", "1"))
+            addView(kvRow("内置源数", "2"))
+            addView(divider())
+            addView(kvRow("上游", Source.host()))
         })
 
         page.addView(section("我的接口"))
         page.addView(card {
-            addView(siteRow("文采|秒播", "https://www.sizhengxt.com", true))
+            addView(siteRow("文采|秒播", "https://www.sizhengxt.com", Source.mode == Source.WENCAI) {
+                if (Source.mode != Source.WENCAI) {
+                    Source.setMode(this@SettingsActivity, Source.WENCAI)
+                    toast("已切换到 文采|秒播")
+                    render()
+                }
+            })
+            addView(divider())
+            addView(siteRow("太奇|秒播", "AppV7 · 蒙太奇", Source.mode == Source.MTQ) {
+                if (Source.mode != Source.MTQ) {
+                    Source.setMode(this@SettingsActivity, Source.MTQ)
+                    toast("已切换到 太奇|秒播")
+                    render()
+                }
+            })
+        })
+        page.addView(card {
+            addView(note("切换后回首页下拉一次即可生效。太奇源走 AppV7 私有协议，列表、搜索、详情与开播都在客户端本地完成。"))
         })
 
         page.addView(section("观看记录"))
@@ -83,18 +105,24 @@ class SettingsActivity : AppCompatActivity() {
 
         page.addView(section("说明"))
         page.addView(card {
-            addView(note("全部走「文采|秒播」私有接口直连，签名在客户端本地计算，不需要任何服务器。"))
+            addView(note("全部走私有接口直连，签名与加解密都在客户端本地计算，不需要任何服务器。"))
             addView(note("弹幕取自公共弹幕库，按「剧名 + 当前集」自动匹配；字幕需要自己导入 srt / vtt / ass 文件。"))
         })
 
         page.addView(section("关于"))
         page.addView(card {
-            addView(kvRow("版本", "1.3"))
+            addView(kvRow("版本", versionName()))
             addView(divider())
-            addView(kvRow("包名", "com.xiaotudou.app"))
+            addView(kvRow("包名", packageName))
         })
 
         setContentView(root)
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "-"
+    } catch (e: Exception) {
+        "-"
     }
 
     private fun section(title: String): TextView = TextView(this).apply {
@@ -125,10 +153,11 @@ class SettingsActivity : AppCompatActivity() {
                 text = v
                 setTextColor(Color.argb(140, 255, 255, 255))
                 textSize = 13f
+                maxLines = 1
             })
         }
 
-    private fun siteRow(name: String, api: String, active: Boolean): LinearLayout =
+    private fun siteRow(name: String, api: String, active: Boolean, onClick: () -> Unit): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -151,13 +180,12 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(0, dp(3), 0, 0)
             })
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (active) {
-                addView(TextView(this@SettingsActivity).apply {
-                    text = "✓"
-                    setTextColor(Color.parseColor("#0A84FF"))
-                    textSize = 16f
-                })
-            }
+            addView(TextView(this@SettingsActivity).apply {
+                text = if (active) "✓" else ""
+                setTextColor(Color.parseColor("#0A84FF"))
+                textSize = 16f
+            })
+            setOnClickListener { onClick() }
         }
 
     private fun actionRow(title: String, onClick: () -> Unit): TextView =

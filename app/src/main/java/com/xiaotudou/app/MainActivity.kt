@@ -255,7 +255,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildChips() {
         chipsRow.removeAllViews()
-        Wencai.categories.forEach { (id, name) ->
+        Source.categories.forEach { (id, name) ->
             val on = id == tid
             val chip = TextView(this).apply {
                 text = name
@@ -282,7 +282,7 @@ class MainActivity : AppCompatActivity() {
             lp.rightMargin = dp(8)
             chipsRow.addView(chip, lp)
         }
-        catName.text = Wencai.categories.firstOrNull { it.first == tid }?.second ?: "全部"
+        catName.text = Source.categories.firstOrNull { it.first == tid }?.second ?: "全部"
     }
 
     // ------------------------------------------------------------ 列表
@@ -300,7 +300,7 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             try {
-                val (vods, more) = Wencai.list(tid, page)
+                val (vods, more) = Source.list(tid, page)
                 hasMore = more
                 appendCells(vods)
                 showStatus(if (vods.isEmpty() && items.isEmpty()) "这个分类暂时没有内容" else null)
@@ -318,7 +318,7 @@ class MainActivity : AppCompatActivity() {
         page += 1
         lifecycleScope.launch {
             try {
-                val (vods, more) = Wencai.list(tid, page)
+                val (vods, more) = Source.list(tid, page)
                 hasMore = more
                 appendCells(vods)
             } catch (e: Exception) {
@@ -495,3 +495,4 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
 }
+

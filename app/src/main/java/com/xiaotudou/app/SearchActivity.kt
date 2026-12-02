@@ -208,7 +208,7 @@ class SearchActivity : AppCompatActivity() {
         status.text = "搜索「$kw」…"
         lifecycleScope.launch {
             try {
-                val vods = Wencai.search(kw)
+                val vods = Source.search(kw)
                 adapter.add(vods)
                 status.text = if (vods.isEmpty()) "没搜到「$kw」" else "共 ${vods.size} 部"
             } catch (e: Exception) {
@@ -240,3 +240,4 @@ class SearchActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
 }
+

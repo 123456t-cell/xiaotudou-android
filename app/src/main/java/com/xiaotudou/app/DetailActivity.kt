@@ -703,7 +703,7 @@ class DetailActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                tracks = Wencai.playTracks(episodes[i].nid, vid)
+                tracks = Source.playTracks(episodes[i].nid, vid)
                 if (tracks.isEmpty()) {
                     tip.text = "这一集没有播放地址"
                     return@launch
@@ -728,7 +728,7 @@ class DetailActivity : AppCompatActivity() {
         tip.text = "加载中…"
         lifecycleScope.launch {
             try {
-                val (vod, eps) = Wencai.detail(vid)
+                val (vod, eps) = Source.detail(vid)
                 episodes = eps
                 tip.text = if (eps.isEmpty()) "这个源没有返回剧集" else ""
                 if (eps.isNotEmpty()) {
@@ -1747,3 +1747,4 @@ private class LockIcon(context: Context) : View(context) {
         canvas.drawCircle(w / 2f, bodyTop + bodyH * 0.40f, w * 0.075f, p)
     }
 }
+
