@@ -360,8 +360,6 @@ class DetailActivity : AppCompatActivity() {
         fsTop.addView(dmPill)
         fsTop.addView(space(dp(6)))
         fsTop.addView(fsPill("弹幕") { dmSettings() })
-        fsTop.addView(space(dp(6)))
-        fsTop.addView(fsPill("选集") { fsEpisodeSheet() })
         fs.addView(fsTop)
         dmPill.text = if (dmOn) "弹" else "弹幕关"
 
@@ -453,12 +451,17 @@ class DetailActivity : AppCompatActivity() {
         fsRow2.addView(fsPill("上一集") { if (playingIndex > 0) playAt(playingIndex - 1, 0L) })
         fsRow2.addView(space(dp(6)))
         fsRow2.addView(fsPill("下一集") { if (playingIndex >= 0 && playingIndex < episodes.size - 1) playAt(playingIndex + 1, 0L) })
-        fsRow2.addView(space(dp(6)))
+        // 右侧一组：倍速 → 画质 → 选集 → 横竖屏
+        fsRow2.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
         fsSpeed = fsPill("倍速 1.0×") { fsSpeedSheet() }
         fsRow2.addView(fsSpeed)
         fsRow2.addView(space(dp(6)))
         fsQuality = fsPill("1080P") { fsQualitySheet() }
         fsRow2.addView(fsQuality)
+        fsRow2.addView(space(dp(6)))
+        fsRow2.addView(fsPill("选集") { fsEpisodeSheet() })
+        fsRow2.addView(space(dp(6)))
+        fsRow2.addView(fsPill("竖屏") { exitFull() })
         fsCtrlBox.addView(fsRow2)
         fs.addView(fsCtrlBox)
 
@@ -978,7 +981,7 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
-    private val fadeLockRun = Runnable { if (locked && ::fsLock.isInitialized) fsLock.alpha = 0.45f }
+    private val fadeLockRun = Runnable { if (locked && ::fsLock.isInitialized) fsLock.alpha = 0f }
 
     private fun updateFsTexts() {
         if (!::fsTitle.isInitialized) return
@@ -1219,6 +1222,8 @@ class DetailActivity : AppCompatActivity() {
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    // 长按 2× 期间不响应任何滑动
+                    if (longPress) return@setOnTouchListener true
                     val dx = e.x - downX
                     val dy = e.y - downY
                     if (!moved && isLandscape() && (abs(dx) > dp(9f) || abs(dy) > dp(9f))) {
