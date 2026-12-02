@@ -1,12 +1,15 @@
 package com.xiaotudou.app
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -21,6 +24,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
@@ -59,6 +63,9 @@ class DetailActivity : AppCompatActivity() {
     private var playingIndex = -1
     private var seekOnce = 0L
     private var lastSaved = 0L
+    private var locked = false
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
+    private lateinit var lockBtn: TextView
 
     private val accent = Color.parseColor("#0A84FF")
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -98,15 +105,16 @@ class DetailActivity : AppCompatActivity() {
         }
         scroll.addView(root)
 
-        // ---------------- 顶部内嵌播放器（16:9）
+        // ---------------- 顶部内嵌播放器（竖屏 16:9，横屏铺满整屏）
         playerBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             setOnClickListener { if (::player.isInitialized && player.isPlaying) setOverlay(false) }
-            // 竖屏转横屏时按新宽度重算 16:9，画面跟着铺满，播放器本身不重建
+            // 切换方向时按新尺寸重算：竖屏 16:9，横屏直接占满全屏高度，画面不留黑边
             addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
                 val w = right - left
                 if (w <= 0) return@addOnLayoutChangeListener
-                val want = (w * 9) / 16
+                val land = isLandscape()
+                val want = if (land) resources.displayMetrics.heightPixels else (w * 9) / 16
                 val lp = v.layoutParams as LinearLayout.LayoutParams
                 if (lp.height != want) {
                     lp.height = want
@@ -123,8 +131,25 @@ class DetailActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(Color.BLACK)
             useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         playerBox.addView(playerView)
+
+        // 横屏时才出现的方向锁：点按锁定 / 解开
+        lockBtn = TextView(this).apply {
+            text = "🔓"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(0x59, 0, 0, 0), dp(17f))
+            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(8)
+                rightMargin = dp(10)
+            }
+            visibility = View.GONE
+            setOnClickListener { toggleLock() }
+        }
+        playerBox.addView(lockBtn)
 
         bigPlay = TextView(this).apply {
             text = "▶"
@@ -289,6 +314,9 @@ class DetailActivity : AppCompatActivity() {
         info.addView(tip)
 
         setContentView(scroll)
+
+        lastOrientation = resources.configuration.orientation
+        applyFit()
 
         buildPlayer()
         loadDetail()
@@ -537,6 +565,62 @@ class DetailActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
+
+    // ------------------------------------------------ 横竖屏：铺满 / 锁定 / 平滑旋转
+
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    private fun applyFit() {
+        val land = isLandscape()
+        if (::playerView.isInitialized) {
+            playerView.resizeMode = if (land) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        if (::lockBtn.isInitialized) {
+            lockBtn.visibility = if (land) View.VISIBLE else View.GONE
+        }
+        if (::playerBox.isInitialized) playerBox.requestLayout()
+    }
+
+    private fun toggleLock() {
+        locked = !locked
+        lockBtn.text = if (locked) "🔒" else "🔓"
+        requestedOrientation = if (!locked) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        } else if (isLandscape()) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        tip.text = if (locked) "已锁定当前方向，再点一次解开" else "已解锁，转动手机可切换"
+        tip.visibility = View.VISIBLE
+        handler.removeCallbacks(tickHideTip)
+        handler.postDelayed(tickHideTip, 1800)
+    }
+
+    private val tickHideTip = Runnable { if (::tip.isInitialized) tip.visibility = View.GONE }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyFit()
+        animateRotate(newConfig.orientation)
+    }
+
+    private fun animateRotate(now: Int) {
+        val prev = lastOrientation
+        lastOrientation = now
+        if (prev == Configuration.ORIENTATION_UNDEFINED || prev == now) return
+        if (!::scroll.isInitialized) return
+        val from = if (now == Configuration.ORIENTATION_LANDSCAPE) -90f else 90f
+        scroll.rotation = from
+        scroll.scaleX = 0.9f
+        scroll.scaleY = 0.9f
+        scroll.animate().rotation(0f).scaleX(1f).scaleY(1f)
+            .setDuration(240)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
 
     override fun onPause() {
         super.onPause()

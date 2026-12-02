@@ -35,7 +35,7 @@
 
         <activity
             android:name=".PlayerActivity"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="sensor"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.XiaoTudou.Full" />
 

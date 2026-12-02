@@ -2,6 +2,8 @@ package com.xiaotudou.app
 
 import android.app.Dialog
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -39,6 +42,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -71,6 +75,11 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var epLabel: TextView
     private lateinit var speedPill: TextView
     private lateinit var qualityPill: TextView
+    private lateinit var lockPill: TextView
+    private lateinit var prevPill: TextView
+    private lateinit var nextPill: TextView
+    private var locked = false
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
     private lateinit var tip: TextView
     private lateinit var hud: TextView
 
@@ -151,6 +160,8 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(root)
         hideSystemBars()
         buildPlayer()
+        lastOrientation = resources.configuration.orientation
+        applyFit()
 
         if (eps.isEmpty()) {
             showTip("这一集没有播放数据")
@@ -251,6 +262,11 @@ class PlayerActivity : AppCompatActivity() {
         topBar.addView(pill("弹幕设置") { danmakuSettings() })
         topBar.addView(space(dp(6)))
         topBar.addView(pill("字幕") { subtitleSettings() })
+        topBar.addView(space(dp(6)))
+        topBar.addView(pill("⤢") { rotateScreen() })
+        topBar.addView(space(dp(6)))
+        lockPill = pill("🔓") { toggleLock() }
+        topBar.addView(lockPill)
         root.addView(topBar)
 
         bottomBar = LinearLayout(this).apply {
@@ -295,9 +311,11 @@ class PlayerActivity : AppCompatActivity() {
         }
         row2.addView(playBtn)
         row2.addView(space(dp(8)))
-        row2.addView(pill("上一集") { if (index > 0) playAt(index - 1, 0L) })
+        prevPill = pill("上一集") { if (index > 0) playAt(index - 1, 0L) }
+        row2.addView(prevPill)
         row2.addView(space(dp(6)))
-        row2.addView(pill("下一集") { if (index < eps.size - 1) playAt(index + 1, 0L) })
+        nextPill = pill("下一集") { if (index < eps.size - 1) playAt(index + 1, 0L) }
+        row2.addView(nextPill)
         epLabel = TextView(this).apply {
             setTextColor(Color.argb(0xCC, 255, 255, 255))
             textSize = 12f
@@ -1194,6 +1212,73 @@ class PlayerActivity : AppCompatActivity() {
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    // ------------------------------------------------ 横竖屏：铺满 / 锁定 / 平滑旋转
+
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    /** 横屏裁切铺满（不留上下黑边），竖屏完整显示（保持比例）。 */
+    private fun applyFit() {
+        val land = isLandscape()
+        if (::playerView.isInitialized) {
+            playerView.resizeMode = if (land) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        if (::prevPill.isInitialized) {
+            prevPill.visibility = if (land) View.VISIBLE else View.GONE
+            nextPill.visibility = if (land) View.VISIBLE else View.GONE
+        }
+    }
+
+    /** 点按锁定当前方向，再点一次解开。 */
+    private fun toggleLock() {
+        locked = !locked
+        lockPill.text = if (locked) "🔒" else "🔓"
+        if (locked) {
+            requestedOrientation = if (isLandscape())
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            showTip("已锁定当前方向，再点一次解开")
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            showTip("已解锁，转动手机可切换横竖屏")
+        }
+    }
+
+    /** 手动切到另一个方向（不重建 Activity，播放不中断）。 */
+    private fun rotateScreen() {
+        if (locked) {
+            showTip("先点一下 🔒 解锁再旋转")
+            return
+        }
+        requestedOrientation = if (isLandscape())
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        hideSystemBars()
+        applyFit()
+        animateRotate(newConfig.orientation)
+    }
+
+    /** 方向变了补一段 240ms 回正动画，视觉上像整屏一起转过去，不是瞬切。 */
+    private fun animateRotate(now: Int) {
+        val prev = lastOrientation
+        lastOrientation = now
+        if (prev == Configuration.ORIENTATION_UNDEFINED || prev == now) return
+        if (!::root.isInitialized) return
+        val from = if (now == Configuration.ORIENTATION_LANDSCAPE) -90f else 90f
+        root.rotation = from
+        root.scaleX = 0.9f
+        root.scaleY = 0.9f
+        root.animate().rotation(0f).scaleX(1f).scaleY(1f)
+            .setDuration(240)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     private fun hideSystemBars() {
