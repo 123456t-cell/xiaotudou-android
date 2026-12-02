@@ -18,7 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
-import coil.load
 import kotlinx.coroutines.launch
 
 /** 发现页：站点名 / 继续观看 / 分类胶囊 / 三列海报墙 / 底部 tab。视觉对齐 iOS HomeView。 */
@@ -210,11 +209,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.argb(20, 255, 255, 255))
             clipToOutline = true
         }
-        cover.load(h.pic.ifEmpty { null }) {
-            crossfade(true)
-            placeholder(Color.argb(20, 255, 255, 255))
-            error(Color.argb(20, 255, 255, 255))
-        }
+        Img.load(cover, h.pic)
         box.addView(cover)
 
         if (h.dur > 0 && h.pos > 0) {
@@ -377,11 +372,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.argb(20, 255, 255, 255))
             clipToOutline = true
         }
-        cover.load(vod.pic.ifEmpty { null }) {
-            crossfade(true)
-            placeholder(Color.argb(20, 255, 255, 255))
-            error(Color.argb(20, 255, 255, 255))
-        }
+        Img.load(cover, vod.pic)
         box.addView(cover)
 
         if (vod.remarks.isNotEmpty()) {

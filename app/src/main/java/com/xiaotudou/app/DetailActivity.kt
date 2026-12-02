@@ -15,13 +15,13 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import coil.load
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
@@ -245,11 +245,7 @@ class DetailActivity : AppCompatActivity() {
             setBackgroundColor(Color.argb(20, 255, 255, 255))
             clipToOutline = true
         }
-        poster.load(pic.ifEmpty { null }) {
-            crossfade(true)
-            placeholder(Color.argb(20, 255, 255, 255))
-            error(Color.argb(20, 255, 255, 255))
-        }
+        Img.load(poster, pic)
         infoRow.addView(poster)
 
         val meta = LinearLayout(this).apply {
@@ -290,6 +286,12 @@ class DetailActivity : AppCompatActivity() {
     private fun buildPlayer() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Wencai.USER_AGENT)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Referer" to "https://www.sizhengxt.com/",
+                    "Origin" to "https://www.sizhengxt.com"
+                )
+            )
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
@@ -326,7 +328,15 @@ class DetailActivity : AppCompatActivity() {
     }
     private fun startTrack() {
         if (trackIdx >= tracks.size) return
-        player.setMediaItem(MediaItem.fromUri(tracks[trackIdx].url))
+        val url = tracks[trackIdx].url
+        val mime = when {
+            url.contains(".mp4", true) -> MimeTypes.VIDEO_MP4
+            url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
+            else -> MimeTypes.APPLICATION_M3U8
+        }
+        player.setMediaItem(
+            MediaItem.Builder().setUri(url).setMimeType(mime).build()
+        )
         player.prepare()
         player.play()
     }

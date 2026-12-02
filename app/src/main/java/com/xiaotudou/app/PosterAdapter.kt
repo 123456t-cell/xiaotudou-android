@@ -9,7 +9,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
@@ -118,11 +117,10 @@ class PosterAdapter(
             holder.remark.visibility = android.view.View.VISIBLE
             holder.remark.text = vod.remarks
         }
-        holder.cover.load(vod.pic.ifEmpty { null }) {
-            crossfade(true)
-            placeholder(Color.argb(20, 255, 255, 255))
-            error(Color.argb(20, 255, 255, 255))
-        }
+        holder.cover.setImageDrawable(
+            android.graphics.drawable.ColorDrawable(Color.argb(20, 255, 255, 255))
+        )
+        Img.load(holder.cover, vod.pic)
         holder.itemView.setOnClickListener { onClick(vod) }
     }
 

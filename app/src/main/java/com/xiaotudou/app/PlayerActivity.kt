@@ -32,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -472,6 +473,12 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildPlayer() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Wencai.USER_AGENT)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Referer" to "https://www.sizhengxt.com/",
+                    "Origin" to "https://www.sizhengxt.com"
+                )
+            )
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
@@ -544,7 +551,7 @@ class PlayerActivity : AppCompatActivity() {
                 startTrack()
                 loadDanmaku()
             } catch (e: Exception) {
-                showTip("解析失败：${e.message}")
+                showTip("播放失败：${e.message ?: e.javaClass.simpleName}")
             } finally {
                 loading = false
             }
@@ -554,9 +561,22 @@ class PlayerActivity : AppCompatActivity() {
     private fun startTrack() {
         if (trackIndex >= tracks.size) return
         qualityPill.text = qualityLabel(tracks[trackIndex].quality)
-        player.setMediaItem(MediaItem.fromUri(tracks[trackIndex].url))
+        player.setMediaItem(mediaItem(tracks[trackIndex].url))
         player.prepare()
         player.play()
+    }
+
+    /** 文采只给 m3u8，但 URL 不一定带后缀，必须显式告诉 ExoPlayer 按 HLS 解析。 */
+    private fun mediaItem(url: String): MediaItem {
+        val mime = when {
+            url.contains(".mp4", true) -> MimeTypes.VIDEO_MP4
+            url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
+            else -> MimeTypes.APPLICATION_M3U8
+        }
+        return MediaItem.Builder()
+            .setUri(url)
+            .setMimeType(mime)
+            .build()
     }
 
     private fun togglePlay() {

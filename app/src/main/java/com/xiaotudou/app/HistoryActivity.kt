@@ -14,7 +14,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import coil.load
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
@@ -124,11 +123,7 @@ class HistoryActivity : AppCompatActivity() {
                 setBackgroundColor(Color.argb(20, 255, 255, 255))
                 clipToOutline = true
             }
-            cover.load(h.pic.ifEmpty { null }) {
-                crossfade(true)
-                placeholder(Color.argb(20, 255, 255, 255))
-                error(Color.argb(20, 255, 255, 255))
-            }
+            Img.load(cover, h.pic)
             row.addView(cover)
 
             val texts = LinearLayout(this).apply {
