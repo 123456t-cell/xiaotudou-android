@@ -213,7 +213,7 @@ class DanmakuView(context: Context) : View(context) {
 
     private fun laneCount(): Int {
         if (height <= 0) return 0
-        return max(1, (height * areaPct - sizePx) / laneHeight).toInt()
+        return ((height * areaPct - sizePx) / laneHeight).toInt().coerceAtLeast(1)
     }
 
     private fun spawn(dm: DanmakuClient.Dm) {
