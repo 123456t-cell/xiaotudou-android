@@ -1232,8 +1232,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyFit() {
         val land = isLandscape()
         if (::playerView.isInitialized) {
-            playerView.resizeMode = if (land) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         if (::prevPill.isInitialized) {
             prevPill.visibility = if (land) View.VISIBLE else View.GONE
