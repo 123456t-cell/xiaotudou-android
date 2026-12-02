@@ -196,6 +196,8 @@ object Wencai {
         playTracks(nid, vid).map { it.url }
     }
 
+    val LINE_NAMES = listOf("1080P", "720P", "480P")
+
     suspend fun playTracks(nid: String, vid: String): List<Track> = withContext(Dispatchers.IO) {
         val body = call(
             "/api/mw-movie/anonymous/v2/video/episode/url",
@@ -210,7 +212,11 @@ object Wencai {
             if (url.isEmpty()) continue
             tracks.add(Track(o.optInt("resolution", 0), url))
         }
-        tracks.sortedByDescending { it.quality }
+        val sorted = tracks.sortedByDescending { it.quality }
+        if (sorted.isEmpty()) throw IOException("没有拿到播放地址")
+        // 用户手动指定了画质档位就只给这一档
+        val pick = Source.linePick
+        if (pick >= 0 && pick < sorted.size) listOf(sorted[pick]) else sorted
     }
 }
 

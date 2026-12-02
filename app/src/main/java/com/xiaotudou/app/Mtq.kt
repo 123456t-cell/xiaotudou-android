@@ -284,12 +284,23 @@ object Mtq {
     suspend fun playTracks(nid: String, vid: String): List<Wencai.Track> = withContext(Dispatchers.IO) {
         val lines = epsCache[vid] ?: throw IOException("请重新打开详情页")
         val i = nid.toIntOrNull() ?: 0
-        // 4K 优先，解析失败就换下一条线路，全挂才算失败
-        for (line in lines) {
+        // 用户手动指定了线路就只走它，否则 4K 优先逐条回退
+        val pick = Source.linePick
+        val ordered = if (pick >= 0 && pick < lines.size) listOf(lines[pick]) else lines
+        for (line in ordered) {
             val e = line.getOrNull(i) ?: continue
             val url = resolve(e) ?: continue
-            return@withContext listOf(Wencai.Track(0, url))
+            // 4K 线路标记 2160，其余按 1080 处理，给「画质」按钮一个说得过去的名字
+            val q = if ((line.firstOrNull()?.code ?: "").lowercase() == "zijianm3u8") 2160 else 1080
+            return@withContext listOf(Wencai.Track(q, url))
         }
         throw IOException("这一集没有可用线路")
     }
+
+    /** 播放器「播放源」面板用的线路名 */
+    fun lineNames(vid: String): List<String> =
+        epsCache[vid]?.map { l ->
+            val e = l.firstOrNull()
+            (e?.lineName ?: "").ifEmpty { e?.code ?: "线路" }
+        } ?: emptyList()
 }

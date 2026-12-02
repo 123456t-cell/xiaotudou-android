@@ -78,6 +78,7 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var fsPlay: TextView
     private lateinit var fsSpeed: TextView
     private lateinit var fsQuality: TextView
+    private lateinit var fsSource: TextView
     private lateinit var fsCtrlBox: LinearLayout
     private lateinit var fsLock: FrameLayout
     private lateinit var lockIcon: LockIcon
@@ -453,6 +454,9 @@ class DetailActivity : AppCompatActivity() {
         fsRow2.addView(fsPill("上一集") { if (playingIndex > 0) playAt(playingIndex - 1, 0L) })
         fsRow2.addView(space(dp(6)))
         fsRow2.addView(fsPill("下一集") { if (playingIndex >= 0 && playingIndex < episodes.size - 1) playAt(playingIndex + 1, 0L) })
+        fsRow2.addView(space(dp(6)))
+        fsSource = fsPill("源") { fsSourceSheet() }
+        fsRow2.addView(fsSource)
         // 右侧一组：倍速 → 画质 → 选集 → 横竖屏
         fsRow2.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
         fsSpeed = fsPill("倍速 1.0×") { fsSpeedSheet() }
@@ -669,6 +673,7 @@ class DetailActivity : AppCompatActivity() {
     private fun startTrack(autoPlay: Boolean = true) {
         if (trackIdx >= tracks.size) return
         val url = tracks[trackIdx].url
+        if (::fsQuality.isInitialized) fsQuality.text = qualityText(trackIdx)
         val mime = when {
             url.contains(".mp4", true) -> MimeTypes.VIDEO_MP4
             url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
@@ -1146,6 +1151,20 @@ class DetailActivity : AppCompatActivity() {
         showList("播放速度", labels) { i ->
             applySpeed(speeds[i])
             if (::fsSpeed.isInitialized) fsSpeed.text = "倍速 ${if (speeds[i] == 1f) "1.0" else speeds[i].toString()}×"
+        }
+    }
+
+    private fun fsSourceSheet() {
+        val names = Source.lines(vid)
+        if (names.isEmpty()) return
+        val labels = names.mapIndexed { i, n -> if (Source.linePick == i) "$n   ✓" else n }
+        showList("播放源 · ${Source.name()}", listOf("自动（推荐）") + labels) { i ->
+            Source.linePick = i - 1
+            if (::fsSource.isInitialized) {
+                fsSource.text = if (i == 0) "源" else "源·" + names[i - 1].take(3)
+            }
+            val pos = if (::player.isInitialized) player.currentPosition else 0L
+            playAt(playingIndex, pos, true)
         }
     }
 

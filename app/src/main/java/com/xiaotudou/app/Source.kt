@@ -18,14 +18,24 @@ object Source {
     var mode: Int = WENCAI
         private set
 
+    /** 播放器里手动挑的线路：-1 = 自动（太奇走 4K 优先，文采走最高清晰度），0..n = 指定 */
+    @Volatile
+    var linePick: Int = -1
+
     fun init(ctx: Context) {
         mode = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(K_MODE, WENCAI)
     }
 
     fun setMode(ctx: Context, m: Int) {
+        if (mode != m) linePick = -1
         mode = m
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putInt(K_MODE, m).apply()
     }
+
+    /** 播放器「播放源」面板可选的线路名 */
+    fun lines(vid: String): List<String> =
+        if (mode == MTQ) Mtq.lineNames(vid).ifEmpty { listOf("4K-ZJ", "蓝光A", "备用b") }
+        else Wencai.LINE_NAMES
 
     fun name(): String = if (mode == MTQ) "太奇|秒播" else "文采|秒播"
 
