@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
@@ -349,7 +350,7 @@ class DetailActivity : AppCompatActivity() {
         dmPill = fsPill("弹") { toggleDm() }
         fsTop.addView(dmPill)
         fsTop.addView(space(dp(6)))
-        fsTop.addView(fsPill("弹幕搜") { dmSettings() })
+        fsTop.addView(fsPill("弹幕") { dmSettings() })
         fsTop.addView(space(dp(6)))
         fsTop.addView(fsPill("选集") { fsEpisodeSheet() })
         fs.addView(fsTop)
@@ -1339,9 +1340,30 @@ class DetailActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(16))
             setBackgroundColor(Color.argb(0xF2, 0x11, 0x11, 0x11))
         }
-        panel.addView(label("搜弹幕", 15f, Color.WHITE).apply {
+        panel.addView(label("弹幕设置", 15f, Color.WHITE).apply {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
+        })
+        panel.addView(dmSlider("字号", 12f, 26f, danmaku.textSizeSp, "sp") { v ->
+            danmaku.textSizeSp = v
+            prefs.edit().putFloat("dm.size", v).apply()
+        })
+        panel.addView(dmSlider("透明度", 30f, 100f, danmaku.alphaPct * 100f, "%") { v ->
+            danmaku.alphaPct = v / 100f
+            prefs.edit().putFloat("dm.alpha", v / 100f).apply()
+        })
+        panel.addView(dmSlider("显示区域", 20f, 90f, danmaku.areaPct * 100f, "%") { v ->
+            danmaku.areaPct = v / 100f
+            prefs.edit().putFloat("dm.area", v / 100f).apply()
+        })
+        panel.addView(View(this).apply {
+            setBackgroundColor(Color.argb(0x1F, 255, 255, 255))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { setMargins(0, dp(12), 0, dp(4)) }
+        })
+        panel.addView(label("搜弹幕", 13f, Color.WHITE).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(8))
         })
         val input = EditText(this).apply {
             setText(name)
@@ -1374,6 +1396,52 @@ class DetailActivity : AppCompatActivity() {
             topMargin = dp(10)
         })
         showPanel(panel)
+    }
+
+    private fun dmSlider(
+        name: String,
+        min: Float,
+        max: Float,
+        cur: Float,
+        unit: String,
+        onChange: (Float) -> Unit
+    ): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(label(name, 12.5f, Color.argb(0xE0, 255, 255, 255)))
+        val valTv = TextView(this).apply {
+            setTextColor(accent)
+            textSize = 12f
+            gravity = Gravity.END
+            text = "${cur.roundToInt()}$unit"
+        }
+        head.addView(valTv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        head.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
+        row.addView(head)
+        val sb = SeekBar(this).apply {
+            this.max = 100
+            progress = (((cur - min) / (max - min)) * 100f).roundToInt().coerceIn(0, 100)
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setPadding(0, dp(2), 0, dp(2))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = min + (max - min) * p / 100f
+                    valTv.text = "${v.roundToInt()}$unit"
+                    if (fromUser) onChange(v)
+                }
+
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        row.addView(sb, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return row
     }
 
     private fun searchDm(kw: String) {
