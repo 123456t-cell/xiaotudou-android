@@ -114,7 +114,10 @@ class DetailActivity : AppCompatActivity() {
                 val w = right - left
                 if (w <= 0) return@addOnLayoutChangeListener
                 val land = isLandscape()
-                val want = if (land) resources.displayMetrics.heightPixels else (w * 9) / 16
+                val want = if (land) {
+                    window.decorView.height.takeIf { it > 0 }
+                        ?: resources.displayMetrics.heightPixels
+                } else (w * 9) / 16
                 val lp = v.layoutParams as LinearLayout.LayoutParams
                 if (lp.height != want) {
                     lp.height = want

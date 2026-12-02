@@ -78,6 +78,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var lockPill: TextView
     private lateinit var prevPill: TextView
     private lateinit var nextPill: TextView
+    private lateinit var dmTools: LinearLayout
     private var locked = false
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
     private lateinit var tip: TextView
@@ -147,6 +148,8 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 进全屏默认先给横屏，之后用户想竖屏点 ⤢ 就能来回切
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
         vid = intent.getStringExtra("vid") ?: ""
         name = intent.getStringExtra("title") ?: ""
@@ -259,9 +262,15 @@ class PlayerActivity : AppCompatActivity() {
         })
         topBar.addView(pill("弹幕") { toggleDanmaku() })
         topBar.addView(space(dp(6)))
-        topBar.addView(pill("弹幕设置") { danmakuSettings() })
-        topBar.addView(space(dp(6)))
-        topBar.addView(pill("字幕") { subtitleSettings() })
+        // 竖屏空间紧，这一组只在横屏显示
+        dmTools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("弹设") { danmakuSettings() })
+            addView(space(dp(6)))
+            addView(pill("字幕") { subtitleSettings() })
+        }
+        topBar.addView(dmTools)
         topBar.addView(space(dp(6)))
         topBar.addView(pill("⤢") { rotateScreen() })
         topBar.addView(space(dp(6)))
@@ -1229,6 +1238,9 @@ class PlayerActivity : AppCompatActivity() {
         if (::prevPill.isInitialized) {
             prevPill.visibility = if (land) View.VISIBLE else View.GONE
             nextPill.visibility = if (land) View.VISIBLE else View.GONE
+        }
+        if (::dmTools.isInitialized) {
+            dmTools.visibility = if (land) View.VISIBLE else View.GONE
         }
     }
 
