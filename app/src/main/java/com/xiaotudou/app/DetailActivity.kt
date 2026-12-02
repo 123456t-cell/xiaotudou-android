@@ -148,6 +148,7 @@ class DetailActivity : AppCompatActivity() {
                     playBtn.visibility = View.VISIBLE
                     playBtn.text = "  播放第 1 集（共 ${eps.size} 集）  "
                     buildEpisodes()
+                    bindResume()
                 }
                 if (vod.content.isNotEmpty() && vod.content.length > 0) {
                     // 详情里简介可能更完整，不再覆盖已显示内容
@@ -185,7 +186,25 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun openPlayer(index: Int) {
+    private fun bindResume() {
+        val h = History.load(this, vid) ?: return
+        if (h.pos <= 3000 || h.index >= episodes.size) return
+        playBtn.text = "  继续观看 第 ${h.index + 1} 集 · ${fmt(h.pos)}  "
+        playBtn.setOnClickListener {
+            openPlayer(h.index.coerceIn(0, episodes.size - 1), h.pos)
+        }
+    }
+
+    private fun fmt(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) String.format("%d:%02d:%02d", h, m, s)
+        else String.format("%02d:%02d", m, s)
+    }
+
+    private fun openPlayer(index: Int, pos: Long = 0L) {
         val arr = JSONArray()
         episodes.forEach { e ->
             arr.put(JSONObject().apply {
@@ -195,9 +214,11 @@ class DetailActivity : AppCompatActivity() {
         }
         val i = Intent(this, PlayerActivity::class.java)
         i.putExtra("vid", vid)
-        i.putExtra("name", intent.getStringExtra("name") ?: "")
+        i.putExtra("title", intent.getStringExtra("name") ?: "")
+        i.putExtra("pic", intent.getStringExtra("pic") ?: "")
         i.putExtra("eps", arr.toString())
         i.putExtra("index", index)
+        if (pos > 0) i.putExtra("pos", pos)
         startActivity(i)
     }
 

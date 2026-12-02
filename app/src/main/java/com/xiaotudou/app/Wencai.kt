@@ -44,6 +44,8 @@ object Wencai {
 
     data class Line(val quality: Int, val url: String)
 
+    data class Track(val quality: Int, val url: String)
+
     // MARK: - 签名
 
     private fun hex(bytes: ByteArray): String {
@@ -191,20 +193,24 @@ object Wencai {
      * needLogin 只是站点标记，实测带不带都能直接拉流，所以不做过滤。
      */
     suspend fun playLines(nid: String, vid: String): List<String> = withContext(Dispatchers.IO) {
+        playTracks(nid, vid).map { it.url }
+    }
+
+    suspend fun playTracks(nid: String, vid: String): List<Track> = withContext(Dispatchers.IO) {
         val body = call(
             "/api/mw-movie/anonymous/v2/video/episode/url",
             mapOf("id" to vid, "nid" to nid)
         )
         val arr = JSONObject(body).optJSONObject("data")?.optJSONArray("list")
         if (arr == null) throw IOException("没有拿到播放地址")
-        val lines = ArrayList<Line>(arr.length())
+        val tracks = ArrayList<Track>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url", "")
             if (url.isEmpty()) continue
-            lines.add(Line(o.optInt("resolution", 0), url))
+            tracks.add(Track(o.optInt("resolution", 0), url))
         }
-        lines.sortedByDescending { it.quality }.map { it.url }
+        tracks.sortedByDescending { it.quality }
     }
 }
 
