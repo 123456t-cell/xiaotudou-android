@@ -169,11 +169,8 @@ class DetailActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
             setOnClickListener {
                 if (isLandscape()) {
-                    // 横屏：点一下收起/展开底部控件，播着就 3 秒自动收
                     val show = if (::fsCtrlBox.isInitialized) fsCtrlBox.visibility != View.VISIBLE else false
-                    if (::fsCtrlBox.isInitialized) fsCtrlBox.visibility = if (show) View.VISIBLE else View.GONE
-                    handler.removeCallbacks(autoHideFs)
-                    if (show) handler.postDelayed(autoHideFs, 3000)
+                    fsChrome(show)
                 } else if (::player.isInitialized && player.isPlaying) setOverlay(false)
             }
             // 切换方向时按新尺寸重算：竖屏 16:9，横屏直接占满全屏高度，画面不留黑边
@@ -360,6 +357,11 @@ class DetailActivity : AppCompatActivity() {
         fsTop.addView(dmPill)
         fsTop.addView(space(dp(6)))
         fsTop.addView(fsPill("弹幕") { dmSettings() })
+        fsTop.setOnTouchListener { _, _ ->
+            handler.removeCallbacks(autoHideFs)
+            if (::player.isInitialized && player.isPlaying) handler.postDelayed(autoHideFs, 3000)
+            false
+        }
         fs.addView(fsTop)
         dmPill.text = if (dmOn) "弹" else "弹幕关"
 
@@ -463,6 +465,11 @@ class DetailActivity : AppCompatActivity() {
         fsRow2.addView(space(dp(6)))
         fsRow2.addView(fsPill("竖屏") { exitFull() })
         fsCtrlBox.addView(fsRow2)
+        fsCtrlBox.setOnTouchListener { _, _ ->
+            handler.removeCallbacks(autoHideFs)
+            if (::player.isInitialized && player.isPlaying) handler.postDelayed(autoHideFs, 3000)
+            false
+        }
         fs.addView(fsCtrlBox)
 
         netTip = TextView(this).apply {
@@ -879,6 +886,7 @@ class DetailActivity : AppCompatActivity() {
             if (::episodes.isInitialized) updateFsTexts()
             hideBigPlay()
             hideSystemBars()
+            fsChrome(true)
         } else {
             if (::episodes.isInitialized) updateFsTexts()
             exitSystemBars()
@@ -896,9 +904,28 @@ class DetailActivity : AppCompatActivity() {
         if (::player.isInitialized) updateFsBar()
     }
 
-    private val autoHideFs = Runnable {
-        if (::fsCtrlBox.isInitialized && ::player.isInitialized && player.isPlaying && !locked) {
-            fsCtrlBox.visibility = View.GONE
+    private val autoHideFs = Runnable { if (!locked) fsChrome(false) }
+
+    /** 横屏顶栏 + 底部进度条整体淡入淡出，避免挡画面 */
+    private fun fsChrome(show: Boolean) {
+        val targets = ArrayList<View>()
+        if (::fsCtrlBox.isInitialized) targets.add(fsCtrlBox)
+        if (::fsTop.isInitialized && !locked) targets.add(fsTop)
+        for (v in targets) {
+            v.animate().cancel()
+            if (show) {
+                v.visibility = View.VISIBLE
+                v.alpha = 0f
+                v.animate().alpha(1f).setDuration(200).start()
+            } else if (v.alpha > 0f || v.visibility == View.VISIBLE) {
+                v.animate().alpha(0f).setDuration(300).withEndAction {
+                    if (v.alpha <= 0f) v.visibility = View.GONE
+                }.start()
+            }
+        }
+        handler.removeCallbacks(autoHideFs)
+        if (show && ::player.isInitialized && player.isPlaying && (panelDialog?.isShowing != true)) {
+            handler.postDelayed(autoHideFs, 3000)
         }
     }
 
@@ -1335,11 +1362,8 @@ class DetailActivity : AppCompatActivity() {
             return
         }
         if (!::fsCtrlBox.isInitialized) return
-        val show = fsCtrlBox.visibility != View.VISIBLE
-        fsCtrlBox.visibility = if (show) View.VISIBLE else View.GONE
-        if (::fsTop.isInitialized && !locked) fsTop.visibility = if (show) View.VISIBLE else View.GONE
-        handler.removeCallbacks(autoHideFs)
-        if (show) handler.postDelayed(autoHideFs, 3000)
+        val show = fsCtrlBox.visibility != View.VISIBLE || fsCtrlBox.alpha < 0.5f
+        fsChrome(show)
     }
 
     private fun showHud(text: String) {
