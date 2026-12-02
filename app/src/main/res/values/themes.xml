@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.XiaoTudou" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#0A0A0A</item>
+        <item name="colorPrimary">#3B7BFF</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">#3B7BFF</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+    </style>
+
+    <style name="Theme.XiaoTudou.Full" parent="Theme.XiaoTudou">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+</resources>
