@@ -51,9 +51,12 @@ object DanmakuClient {
     // 一集弹幕动辄 2MB、接口要 40~60 秒，缓存到本地，第二次秒开
     private fun cacheFile(ctx: Context, id: Int) = java.io.File(ctx.filesDir, "dm_$id.json")
 
-    private fun cachedBody(ctx: Context, id: Int): String? = try {
-        val f = cacheFile(ctx, id)
-        if (f.exists() && f.length() > 1024) f.readText() else null
+    private fun cachedBody(ctx: Context?, id: Int): String? = try {
+        if (ctx == null) null
+        else {
+            val f = cacheFile(ctx, id)
+            if (f.exists() && f.length() > 1024) f.readText() else null
+        }
     } catch (e: Exception) {
         null
     }

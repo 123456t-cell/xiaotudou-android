@@ -24,6 +24,7 @@ class SearchActivity : AppCompatActivity() {
     private lateinit var input: EditText
     private lateinit var adapter: PosterAdapter
     private lateinit var status: TextView
+    private lateinit var histBlock: LinearLayout
     private var loading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
