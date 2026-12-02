@@ -911,6 +911,7 @@ class DetailActivity : AppCompatActivity() {
         val targets = ArrayList<View>()
         if (::fsCtrlBox.isInitialized) targets.add(fsCtrlBox)
         if (::fsTop.isInitialized && !locked) targets.add(fsTop)
+        if (::fsLock.isInitialized && !locked) targets.add(fsLock)
         for (v in targets) {
             v.animate().cancel()
             if (show) {
@@ -928,7 +929,6 @@ class DetailActivity : AppCompatActivity() {
             handler.postDelayed(autoHideFs, 3000)
         }
     }
-
     private fun hideSystemBars() {
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -972,6 +972,7 @@ class DetailActivity : AppCompatActivity() {
         handler.removeCallbacks(fadeLockRun)
         if (::lockIcon.isInitialized) lockIcon.opened = true
         if (::fsLock.isInitialized) {
+            fsLock.visibility = View.VISIBLE
             fsLock.alpha = 1f
             fsLock.background = rounded(Color.argb(0x38, 255, 255, 255), dp(9f))
         }
@@ -999,9 +1000,11 @@ class DetailActivity : AppCompatActivity() {
         // 控件隐藏 2.5 秒后锁按钮也淡出到半透明，点屏幕任意处恢复
         handler.removeCallbacks(fadeLockRun)
         if (locked) {
+            fsLock.visibility = View.VISIBLE
             fsLock.alpha = 1f
             handler.postDelayed(fadeLockRun, 2500)
         } else {
+            fsLock.visibility = View.VISIBLE
             fsLock.alpha = 1f
             fsCtrlBox.alpha = 1f
             if (::fsTop.isInitialized) fsTop.alpha = 1f
@@ -1227,6 +1230,7 @@ class DetailActivity : AppCompatActivity() {
             if (locked) {
                 if (e.actionMasked == MotionEvent.ACTION_DOWN && ::fsLock.isInitialized) {
                     handler.removeCallbacks(fadeLockRun)
+                    fsLock.visibility = View.VISIBLE
                     fsLock.alpha = 1f
                     handler.postDelayed(fadeLockRun, 2500)
                 }
