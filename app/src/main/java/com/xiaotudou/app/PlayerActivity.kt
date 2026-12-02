@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.CompoundButton
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
@@ -563,6 +564,14 @@ class PlayerActivity : AppCompatActivity() {
         qualityPill.text = qualityLabel(tracks[trackIndex].quality)
         player.setMediaItem(mediaItem(tracks[trackIndex].url))
         player.prepare()
+        // prepare 之后立刻 seek：不放这一下，续播会先闪一下第 0 秒再跳，看着像重播
+        if (pendingPos > 0) {
+            player.seekTo(pendingPos)
+            danmaku.setPosition(pendingPos)
+            subtitle.setTime(pendingPos / 1000.0)
+            pendingPos = 0L
+            seekPending = false
+        }
         player.play()
     }
 
@@ -597,14 +606,28 @@ class PlayerActivity : AppCompatActivity() {
         danmaku.items = emptyList()
         if (!danmaku.dmEnabled) return
         val epNo = index + 1
+        val fixed = prefs.getInt("dm.ep_${vid}_$epNo", 0)
+        showTip("弹幕匹配中…")
         lifecycleScope.launch {
             try {
-                val list = DanmakuClient.autoLoad(if (name.isEmpty()) eps.getOrNull(index)?.title ?: "" else name, epNo)
+                val list = if (fixed > 0) {
+                    DanmakuClient.comments(this@PlayerActivity, fixed)
+                } else {
+                    DanmakuClient.autoLoad(
+                        this@PlayerActivity,
+                        if (name.isEmpty()) eps.getOrNull(index)?.title ?: "" else name,
+                        epNo
+                    )
+                }
                 if (seq != dmSeq) return@launch
                 danmaku.items = list
-                if (list.isEmpty()) showTip("本集没找到弹幕")
+                if (list.isEmpty()) {
+                    showTip("本集没匹配到弹幕，可在「弹幕设置」里手动搜")
+                } else {
+                    showTip("弹幕 ${list.size} 条")
+                }
             } catch (e: Exception) {
-                if (seq == dmSeq) showTip("弹幕加载失败")
+                if (seq == dmSeq) showTip("弹幕加载失败，可在「弹幕设置」里手动搜")
             }
         }
     }
@@ -791,12 +814,94 @@ class PlayerActivity : AppCompatActivity() {
             prefs.edit().putFloat("dm.area", it).apply()
         })
         panel.addView(TextView(this).apply {
-            text = "弹幕源按「剧名 + 集号」自动匹配当前这一集"
+            text = "默认按「剧名 + 集号」自动匹配，匹配不到就手动搜一次，选中的片源会记住"
             setTextColor(Color.argb(0x88, 255, 255, 255))
             textSize = 11.5f
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         })
-        dialog(panel, 0.42f)
+
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        val kwInput = EditText(this).apply {
+            hint = "搜剧名"
+            setText(name)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(0x77, 255, 255, 255))
+            textSize = 13f
+            isSingleLine = true
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(Color.argb(0x33, 255, 255, 255), dp(9f))
+            setSelection(text.length)
+        }
+        searchRow.addView(kwInput, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        searchRow.addView(pill("搜弹幕") {
+            searchDanmaku(kwInput.text.toString())
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
+        panel.addView(searchRow)
+
+        panel.addView(TextView(this).apply {
+            text = "当前已载入 ${danmaku.items.size} 条"
+            setTextColor(Color.argb(0x99, 255, 255, 255))
+            textSize = 12f
+            setPadding(0, dp(8), 0, 0)
+        })
+
+        dialog(panel, 0.46f)
+    }
+
+    private fun searchDanmaku(kw: String) {
+        val q = kw.trim().ifEmpty { name }
+        if (q.isEmpty()) return
+        showTip("搜索弹幕库…")
+        lifecycleScope.launch {
+            try {
+                val groups = DanmakuClient.search(q)
+                if (groups.isEmpty()) {
+                    sheet("没搜到「$q」", listOf("换个名字试试，比如去掉年份、副标题"), -1) {}
+                    return@launch
+                }
+                val labels = groups.map { "${it.title}\n${it.eps.size} 集" }
+                sheet("选择片源", labels, 0) { gi ->
+                    val g = groups[gi]
+                    val cur = index.coerceIn(0, g.eps.size - 1)
+                    val eps = g.eps.mapIndexed { k, e ->
+                        "第 ${k + 1} 集  " + e.second.replace("\n", " ").take(20)
+                    }
+                    sheet("选择集数 · 第 ${cur + 1} 集", eps, cur) { ei ->
+                        applyDanmaku(g.eps[ei].first, "${g.title} 第 ${ei + 1} 集")
+                    }
+                }
+            } catch (e: Exception) {
+                sheet("搜索失败", listOf(e.message ?: "网络异常，稍后再试"), -1) {}
+            }
+        }
+    }
+
+    private fun applyDanmaku(episodeId: Int, label: String) {
+        prefs.edit().putInt("dm.ep_${vid}_${index + 1}", episodeId).apply()
+        dmSeq++
+        val seq = dmSeq
+        showTip("弹幕加载中…")
+        lifecycleScope.launch {
+            try {
+                val list = DanmakuClient.comments(this@PlayerActivity, episodeId)
+                if (seq != dmSeq) return@launch
+                if (!danmaku.dmEnabled) {
+                    danmaku.dmEnabled = true
+                    prefs.edit().putBoolean("dm.on", true).apply()
+                }
+                danmaku.items = list
+                showTip(if (list.isEmpty()) "这一集没有弹幕" else "已匹配 $label · ${list.size} 条")
+            } catch (e: Exception) {
+                if (seq == dmSeq) showTip("弹幕加载失败，稍后再试")
+            }
+        }
     }
 
     private fun subtitleSettings() {
@@ -881,7 +986,7 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- 小件
 
-    private fun dialog(panel: LinearLayout, widthPct: Float) {
+    private fun dialog(panel: LinearLayout, widthPct: Float): Dialog {
         val dlg = Dialog(this)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val scroll = ScrollView(this).apply { isFillViewport = true }
@@ -896,6 +1001,7 @@ class PlayerActivity : AppCompatActivity() {
             setGravity(Gravity.CENTER)
         }
         dlg.show()
+        return dlg
     }
 
     private fun sheet(title: String, items: List<String>, selected: Int, onPick: (Int) -> Unit) {

@@ -102,6 +102,17 @@ class DetailActivity : AppCompatActivity() {
         playerBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             setOnClickListener { if (::player.isInitialized && player.isPlaying) setOverlay(false) }
+            // 竖屏转横屏时按新宽度重算 16:9，画面跟着铺满，播放器本身不重建
+            addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+                val w = right - left
+                if (w <= 0) return@addOnLayoutChangeListener
+                val want = (w * 9) / 16
+                val lp = v.layoutParams as LinearLayout.LayoutParams
+                if (lp.height != want) {
+                    lp.height = want
+                    v.layoutParams = lp
+                }
+            }
         }
         root.addView(playerBox, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -326,7 +337,7 @@ class DetailActivity : AppCompatActivity() {
 
         handler.postDelayed(tick, 300)
     }
-    private fun startTrack() {
+    private fun startTrack(autoPlay: Boolean = true) {
         if (trackIdx >= tracks.size) return
         val url = tracks[trackIdx].url
         val mime = when {
@@ -338,10 +349,15 @@ class DetailActivity : AppCompatActivity() {
             MediaItem.Builder().setUri(url).setMimeType(mime).build()
         )
         player.prepare()
-        player.play()
+        // prepare 之后立刻 seek，避免先闪第 0 秒再跳，看着像重播
+        if (seekOnce > 0) {
+            player.seekTo(seekOnce)
+            seekOnce = 0L
+        }
+        if (autoPlay) player.play()
     }
 
-    private fun playAt(i: Int, startPos: Long) {
+    private fun playAt(i: Int, startPos: Long, autoPlay: Boolean = true) {
         if (i < 0 || i >= episodes.size) return
         playingIndex = i
         tracks = emptyList()
@@ -361,7 +377,7 @@ class DetailActivity : AppCompatActivity() {
                     tip.text = "这一集没有播放地址"
                     return@launch
                 }
-                startTrack()
+                startTrack(autoPlay)
             } catch (e: Exception) {
                 tip.text = "播放失败：${e.message}"
             }
@@ -531,8 +547,24 @@ class DetailActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncFromHistory()
         handler.removeCallbacks(tick)
         if (::player.isInitialized) handler.postDelayed(tick, 400)
+    }
+
+    /** 从全屏回到详情时，把内嵌播放器对齐到刚才看到的进度，别再从头开始。 */
+    private fun syncFromHistory() {
+        if (!::episodes.isInitialized || episodes.isEmpty()) return
+        // 只在本页已经播过（即从全屏返回）时对齐，首次进详情仍交给「继续观看」角标
+        if (playingIndex < 0) return
+        val h = History.load(this, vid) ?: return
+        if (h.index !in episodes.indices) return
+        if (h.pos <= 0) return
+        if (playingIndex == h.index && ::player.isInitialized && player.currentPosition > h.pos - 3000) return
+        playAt(h.index, h.pos, autoPlay = false)
+        playerView.postDelayed({
+            if (::player.isInitialized && !player.isPlaying) setOverlay(true)
+        }, 900)
     }
 
     override fun onDestroy() {

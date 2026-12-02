@@ -48,6 +48,35 @@ object DanmakuClient {
 
     private class IOExceptionCompat(msg: String) : Exception(msg)
 
+    // 一集弹幕动辄 2MB、接口要 40~60 秒，缓存到本地，第二次秒开
+    private fun cacheFile(ctx: Context, id: Int) = java.io.File(ctx.filesDir, "dm_$id.json")
+
+    private fun cachedBody(ctx: Context, id: Int): String? = try {
+        val f = cacheFile(ctx, id)
+        if (f.exists() && f.length() > 1024) f.readText() else null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun saveBody(ctx: Context, id: Int, body: String) {
+        try {
+            trimCache(ctx)
+            cacheFile(ctx, id).writeText(body)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** 缓存只留最近 40 集，避免 2MB/集 撑爆存储。 */
+    private fun trimCache(ctx: Context, keep: Int = 40) {
+        val files = ctx.filesDir.listFiles { f ->
+            f.name.startsWith("dm_") && f.name.endsWith(".json")
+        } ?: return
+        if (files.size < keep) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - keep + 1)
+            .forEach { it.delete() }
+    }
+
     private fun clean(raw: String): String =
         raw.replace(Regex("【[^】]*】"), "")
             .replace(Regex("\\[[^\\]]*\\]"), "")
@@ -88,8 +117,10 @@ object DanmakuClient {
         out
     }
 
-    suspend fun comments(episodeId: Int): List<Dm> = withContext(Dispatchers.IO) {
-        val body = get("/api/v2/comment/$episodeId?withRelated=true&chConvert=1", 40000)
+    suspend fun comments(ctx: Context?, episodeId: Int): List<Dm> = withContext(Dispatchers.IO) {
+        val body = cachedBody(ctx, episodeId) ?: get(
+            "/api/v2/comment/$episodeId?withRelated=false&chConvert=1", 120000
+        ).also { if (ctx != null) saveBody(ctx, episodeId, it) }
         val arr = JSONObject(body).optJSONArray("comments") ?: return@withContext emptyList()
         val out = ArrayList<Dm>(arr.length())
         for (i in 0 until arr.length()) {
@@ -108,7 +139,7 @@ object DanmakuClient {
     }
 
     /** 剧名 + 集号（1 起）→ 该集弹幕。库里找不到条目就返回空。 */
-    suspend fun autoLoad(name: String, epNo: Int?): List<Dm> {
+    suspend fun autoLoad(ctx: Context?, name: String, epNo: Int?): List<Dm> {
         val list = groups(name)
         if (list.isEmpty()) return emptyList()
         val want = max(epNo ?: 1, 1)
@@ -120,8 +151,11 @@ object DanmakuClient {
 
         val hit = best.eps.indexOfFirst { epNumber(it.second) == want }
         val idx = if (hit >= 0) hit else (want - 1).coerceIn(0, best.eps.size - 1)
-        return comments(best.eps[idx].first)
+        return comments(ctx, best.eps[idx].first)
     }
+
+    /** 手动搜索用：按关键词拿候选剧集条目。 */
+    suspend fun search(kw: String): List<Group> = groups(kw)
 }
 
 /** 滚动弹幕层，自己按播放位置推进，不依赖任何动画库。 */

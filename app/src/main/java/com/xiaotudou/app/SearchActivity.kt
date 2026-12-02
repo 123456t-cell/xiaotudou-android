@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -91,6 +92,12 @@ class SearchActivity : AppCompatActivity() {
 
         root.addView(bar)
 
+        histBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        root.addView(histBlock)
+
         val recycler = RecyclerView(this).apply {
             layoutManager = GridLayoutManager(this@SearchActivity, 3)
             setPadding(dp(12), dp(4), dp(12), dp(60))
@@ -111,12 +118,91 @@ class SearchActivity : AppCompatActivity() {
 
         setContentView(root)
         input.requestFocus()
+        refreshHist()
+    }
+
+    // ---------------------------------------------------------------- 搜索记录
+
+    private fun loadHist(): MutableList<String> {
+        val raw = getSharedPreferences("search", MODE_PRIVATE).getString("hist", "") ?: ""
+        return raw.split("\n").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun saveHist(list: List<String>) {
+        getSharedPreferences("search", MODE_PRIVATE)
+            .edit()
+            .putString("hist", list.take(12).joinToString("\n"))
+            .apply()
+    }
+
+    private fun recordHist(kw: String) {
+        val l = loadHist()
+        l.remove(kw)
+        l.add(0, kw)
+        saveHist(l)
+        refreshHist()
+    }
+
+    private fun refreshHist() {
+        val list = loadHist()
+        histBlock.removeAllViews()
+        histBlock.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        if (list.isEmpty()) return
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(2), dp(16), dp(4))
+        }
+        head.addView(TextView(this).apply {
+            text = "最近搜索"
+            setTextColor(Color.parseColor("#888888"))
+            textSize = 12f
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = "清空"
+            setTextColor(Color.parseColor("#9A9AA0"))
+            textSize = 12f
+            setPadding(dp(8), dp(2), 0, dp(2))
+            setOnClickListener {
+                saveHist(emptyList())
+                refreshHist()
+            }
+        })
+        histBlock.addView(head)
+
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(16), 0, dp(16), dp(6))
+            clipToPadding = false
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (kw in list) {
+            row.addView(TextView(this).apply {
+                text = kw
+                setTextColor(Color.parseColor("#DDDDDD"))
+                textSize = 12.5f
+                maxLines = 1
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = rounded(Color.parseColor("#1A1A1E"), dp(15f))
+                setOnClickListener {
+                    input.setText(kw)
+                    input.setSelection(kw.length)
+                    submit()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) })
+        }
+        scroll.addView(row)
+        histBlock.addView(scroll)
     }
 
     private fun submit() {
         val kw = input.text.toString().trim()
         if (kw.isEmpty() || loading) return
         loading = true
+        recordHist(kw)
         adapter.clear()
         status.text = "搜索「$kw」…"
         lifecycleScope.launch {
