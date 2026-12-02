@@ -1,6 +1,7 @@
 package com.xiaotudou.app
 
 import android.content.Intent
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -848,13 +849,13 @@ class DetailActivity : AppCompatActivity() {
         if (!::fsTitle.isInitialized) return
         val ep = if (::episodes.isInitialized && playingIndex in episodes.indices) episodes[playingIndex] else null
         fsTitle.text = if (ep != null) "$name · ${ep.title}" else name
-        if (::fsQuality.isInitialized && ::tracks.isInitialized && tracks.isNotEmpty()) {
+        if (::fsQuality.isInitialized && tracks.isNotEmpty()) {
             fsQuality.text = qualityText(trackIdx.coerceIn(0, tracks.size - 1))
         }
     }
 
     private fun qualityText(i: Int): String {
-        val q = if (::tracks.isInitialized && i in tracks.indices) tracks[i].quality else 1080
+        val q = if (i in tracks.indices) tracks[i].quality else 1080
         return when {
             q >= 2160 -> "4K"
             q >= 1080 -> "1080P"
@@ -971,7 +972,7 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun fsQualitySheet() {
-        if (!::tracks.isInitialized || tracks.isEmpty()) return
+        if (tracks.isEmpty()) return
         showList("画质", tracks.map { qualityText(tracks.indexOf(it)) }) { i ->
             if (i != trackIdx) {
                 val pos = if (::player.isInitialized) player.currentPosition else 0L
@@ -1057,7 +1058,8 @@ class DetailActivity : AppCompatActivity() {
                     netPaused = false
                     if (::player.isInitialized) {
                         hideNetTip()
-                        if (::trackIdx.isInitialized) startTrack(true, player.currentPosition)
+                        seekOnce = player.currentPosition
+                        startTrack(true)
                     }
                 } else {
                     handler.postDelayed(this, 2000)
