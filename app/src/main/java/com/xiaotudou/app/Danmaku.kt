@@ -133,7 +133,7 @@ class DanmakuView(context: Context) : View(context) {
             reset()
         }
 
-    var enabled = true
+    var dmEnabled = true
         set(value) {
             field = value
             reset()
@@ -175,7 +175,7 @@ class DanmakuView(context: Context) : View(context) {
     private var laneCursor = 0
 
     fun setPosition(ms: Long) {
-        if (!enabled) return
+        if (!dmEnabled) return
         if (abs(ms - smoothPos) > 700.0) {
             smoothPos = ms.toDouble()
             reset()
@@ -256,7 +256,7 @@ class DanmakuView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!enabled || items.isEmpty() || width <= 0) return
+        if (!dmEnabled || items.isEmpty() || width <= 0) return
 
         val now = System.nanoTime()
         val dt = if (lastFrameNs == 0L) 0f else min((now - lastFrameNs) / 1_000_000_000f, 0.12f)

@@ -178,7 +178,7 @@ class PlayerActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
-            enabled = prefs.getBoolean("dm.on", true)
+            dmEnabled = prefs.getBoolean("dm.on", true)
             textSizeSp = prefs.getFloat("dm.size", 15f)
             alphaPct = prefs.getFloat("dm.alpha", 0.92f)
             areaPct = prefs.getFloat("dm.area", 0.52f)
@@ -566,16 +566,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun toggleDanmaku() {
-        danmaku.enabled = !danmaku.enabled
-        prefs.edit().putBoolean("dm.on", danmaku.enabled).apply()
-        showTip(if (danmaku.enabled) "弹幕已开" else "弹幕已关")
+        danmaku.dmEnabled = !danmaku.dmEnabled
+        prefs.edit().putBoolean("dm.on", danmaku.dmEnabled).apply()
+        showTip(if (danmaku.dmEnabled) "弹幕已开" else "弹幕已关")
         setCtrl(true)
     }
 
     private fun loadDanmaku() {
         val seq = ++dmSeq
         danmaku.items = emptyList()
-        if (!danmaku.enabled) return
+        if (!danmaku.dmEnabled) return
         val epNo = index + 1
         lifecycleScope.launch {
             try {
@@ -753,8 +753,8 @@ class PlayerActivity : AppCompatActivity() {
             setPadding(dp(18), dp(14), dp(18), dp(16))
         }
         panel.addView(panelTitle("弹幕设置"))
-        panel.addView(switchRow("显示弹幕", danmaku.enabled) { on ->
-            danmaku.enabled = on
+        panel.addView(switchRow("显示弹幕", danmaku.dmEnabled) { on ->
+            danmaku.dmEnabled = on
             prefs.edit().putBoolean("dm.on", on).apply()
             if (on) loadDanmaku()
         })
