@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -58,6 +59,23 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var pvFill: View
     private lateinit var pvFull: TextView
 
+    private lateinit var infoBox: LinearLayout
+    private lateinit var fs: FrameLayout
+    private lateinit var fsTitle: TextView
+    private lateinit var fsCur: TextView
+    private lateinit var fsRest: TextView
+    private lateinit var fsBar: LinearLayout
+    private lateinit var fsFill: View
+    private lateinit var fsPlay: TextView
+    private lateinit var fsSpeed: TextView
+    private lateinit var fsQuality: TextView
+    private lateinit var fsCtrlBox: LinearLayout
+    private lateinit var fsLock: TextView
+    private lateinit var netTip: TextView
+    private lateinit var pvCtrl: LinearLayout
+    private var netPaused = false
+    private var netRetry: Runnable? = null
+
     private var tracks: List<Wencai.Track> = emptyList()
     private var trackIdx = 0
     private var playingIndex = -1
@@ -65,7 +83,6 @@ class DetailActivity : AppCompatActivity() {
     private var lastSaved = 0L
     private var locked = false
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
-    private lateinit var lockBtn: TextView
 
     private val accent = Color.parseColor("#0A84FF")
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -87,6 +104,7 @@ class DetailActivity : AppCompatActivity() {
                     lastSaved = p
                     saveProgress()
                 }
+                if (isLandscape()) updateFsBar()
             }
             handler.postDelayed(this, 400)
         }
@@ -108,7 +126,15 @@ class DetailActivity : AppCompatActivity() {
         // ---------------- 顶部内嵌播放器（竖屏 16:9，横屏铺满整屏）
         playerBox = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            setOnClickListener { if (::player.isInitialized && player.isPlaying) setOverlay(false) }
+            setOnClickListener {
+                if (isLandscape()) {
+                    // 横屏：点一下收起/展开底部控件，播着就 3 秒自动收
+                    val show = if (::fsCtrlBox.isInitialized) fsCtrlBox.visibility != View.VISIBLE else false
+                    if (::fsCtrlBox.isInitialized) fsCtrlBox.visibility = if (show) View.VISIBLE else View.GONE
+                    handler.removeCallbacks(autoHideFs)
+                    if (show) handler.postDelayed(autoHideFs, 3000)
+                } else if (::player.isInitialized && player.isPlaying) setOverlay(false)
+            }
             // 切换方向时按新尺寸重算：竖屏 16:9，横屏直接占满全屏高度，画面不留黑边
             addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
                 val w = right - left
@@ -137,22 +163,6 @@ class DetailActivity : AppCompatActivity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         playerBox.addView(playerView)
-
-        // 横屏时才出现的方向锁：点按锁定 / 解开
-        lockBtn = TextView(this).apply {
-            text = "🔓"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
-            background = rounded(Color.argb(0x59, 0, 0, 0), dp(17f))
-            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(8)
-                rightMargin = dp(10)
-            }
-            visibility = View.GONE
-            setOnClickListener { toggleLock() }
-        }
-        playerBox.addView(lockBtn)
 
         bigPlay = TextView(this).apply {
             text = "▶"
@@ -187,7 +197,7 @@ class DetailActivity : AppCompatActivity() {
         playerBox.addView(epBadge)
 
         // 底部控制条
-        val ctrl = LinearLayout(this).apply {
+        pvCtrl = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(8), 0)
@@ -208,14 +218,14 @@ class DetailActivity : AppCompatActivity() {
                 if (player.isPlaying) player.pause() else player.play()
             }
         }
-        ctrl.addView(pvPlay, LinearLayout.LayoutParams(dp(36), dp(36)))
+        pvCtrl.addView(pvPlay, LinearLayout.LayoutParams(dp(36), dp(36)))
         pvTime = TextView(this).apply {
             setTextColor(Color.argb(220, 255, 255, 255))
             textSize = 11.5f
             text = "00:00"
             setPadding(dp(2), 0, 0, 0)
         }
-        ctrl.addView(pvTime, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pvCtrl.addView(pvTime, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         pvFull = TextView(this).apply {
             text = "⤢"
             setTextColor(Color.WHITE)
@@ -224,8 +234,8 @@ class DetailActivity : AppCompatActivity() {
             setPadding(dp(10), 0, dp(6), 0)
             setOnClickListener { goFullscreen() }
         }
-        ctrl.addView(pvFull, LinearLayout.LayoutParams(dp(42), dp(40)))
-        playerBox.addView(ctrl)
+        pvCtrl.addView(pvFull, LinearLayout.LayoutParams(dp(42), dp(40)))
+        playerBox.addView(pvCtrl)
 
         pvBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -240,12 +250,140 @@ class DetailActivity : AppCompatActivity() {
         pvBar.addView(pvFill)
         playerBox.addView(pvBar)
 
+        // ---------------- 横屏全屏层：就地放大同一个播放器，不重播、不开第二个播放页
+        fs = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            visibility = View.GONE
+        }
+        playerBox.addView(fs)
+        fs.addView(View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+                Color.argb(130, 0, 0, 0), Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(190, 0, 0, 0)))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+
+        val fsTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(12), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        }
+        fsTop.addView(fsIcon("‹") { exitFull() }, LinearLayout.LayoutParams(dp(34), dp(34)))
+        fsTitle = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(8), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fsTop.addView(fsTitle)
+        fsTop.addView(fsPill("选集") { fsEpisodeSheet() })
+        fs.addView(fsTop)
+
+        // 左中锁：和 iOS 一样，锁上后只留这一个按钮，点一下解锁
+        fsLock = TextView(this).apply {
+            text = "🔓"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(0x30, 255, 255, 255), dp(7f))
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(26)).apply {
+                leftMargin = dp(16)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            setOnClickListener { toggleFsLock() }
+        }
+        fs.addView(fsLock)
+
+        fsCtrlBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(10))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        }
+
+        val fsRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fsCur = fsTime("00:00")
+        fsRest = fsTime("-00:00")
+        fsBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, dp(18), 1f)
+            setOnClickListener { /* 进度条点击由 fsSeek 处理 */ }
+        }
+        fsFill = View(this).apply {
+            setBackgroundColor(accent)
+            layoutParams = LinearLayout.LayoutParams(0, dp(3))
+        }
+        fsBar.addView(fsFill)
+        fsBar.setOnTouchListener { v, e ->
+            if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE) {
+                val pct = (e.x / v.width.toFloat()).coerceIn(0f, 1f)
+                val d = if (::player.isInitialized) player.duration else 0L
+                if (d > 0) { player.seekTo((d * pct).toLong()); updateFsBar() }
+            }
+            true
+        }
+        fsRow1.addView(fsCur)
+        fsRow1.addView(fsBar)
+        fsRow1.addView(fsRest)
+        fsCtrlBox.addView(fsRow1)
+
+        val fsRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        fsPlay = TextView(this).apply {
+            text = "❚❚"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                if (!::player.isInitialized) return@setOnClickListener
+                if (player.isPlaying) player.pause() else player.play()
+            }
+        }
+        fsRow2.addView(fsPlay, LinearLayout.LayoutParams(dp(36), dp(36)))
+        fsRow2.addView(space(dp(10)))
+        fsRow2.addView(fsPill("上一集") { if (playingIndex > 0) playAt(playingIndex - 1, 0L) })
+        fsRow2.addView(space(dp(6)))
+        fsRow2.addView(fsPill("下一集") { if (playingIndex >= 0 && playingIndex < episodes.size - 1) playAt(playingIndex + 1, 0L) })
+        fsRow2.addView(space(dp(6)))
+        fsSpeed = fsPill("倍速 1.0×") { fsSpeedSheet() }
+        fsRow2.addView(fsSpeed)
+        fsRow2.addView(space(dp(6)))
+        fsQuality = fsPill("1080P") { fsQualitySheet() }
+        fsRow2.addView(fsQuality)
+        fsCtrlBox.addView(fsRow2)
+        fs.addView(fsCtrlBox)
+
+        netTip = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = rounded(Color.argb(0xD0, 0, 0, 0), dp(10f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            visibility = View.GONE
+            setOnClickListener { hideNetTip() }
+        }
+        fs.addView(netTip)
+
         // ---------------- 信息区
-        val info = LinearLayout(this).apply {
+        infoBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), 0)
         }
-        root.addView(info)
+        root.addView(infoBox)
 
         // 返回 + 标题
         val top = LinearLayout(this).apply {
@@ -268,7 +406,7 @@ class DetailActivity : AppCompatActivity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             includeFontPadding = false
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        info.addView(top)
+        infoBox.addView(top)
 
         // 海报 + 简介
         val infoRow = LinearLayout(this).apply {
@@ -300,21 +438,21 @@ class DetailActivity : AppCompatActivity() {
         ))
         meta.addView(label((intent.getStringExtra("content") ?: "").take(120), 12f, Color.argb(150, 255, 255, 255)))
         infoRow.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        info.addView(infoRow)
+        infoBox.addView(infoRow)
 
         // 选集
-        info.addView(label("选集", 15f, Color.WHITE).apply {
+        infoBox.addView(label("选集", 15f, Color.WHITE).apply {
             setPadding(0, dp(18), 0, dp(8))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         gridBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        info.addView(gridBox)
+        infoBox.addView(gridBox)
 
         tip = label("加载中…", 12f, Color.argb(130, 255, 255, 255)).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(30))
         }
-        info.addView(tip)
+        infoBox.addView(tip)
 
         setContentView(scroll)
 
@@ -346,17 +484,39 @@ class DetailActivity : AppCompatActivity() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 pvPlay.text = if (isPlaying) "❚❚" else "▶"
-                bigPlay.visibility = if (isPlaying) View.GONE else View.VISIBLE
+                if (::fsPlay.isInitialized) fsPlay.text = if (isPlaying) "❚❚" else "▶"
+                bigPlay.visibility = if (isPlaying || isLandscape()) View.GONE else View.VISIBLE
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY && seekOnce > 0) {
-                    player.seekTo(seekOnce)
-                    seekOnce = 0
+                if (state == Player.STATE_READY) {
+                    if (seekOnce > 0) {
+                        player.seekTo(seekOnce)
+                        seekOnce = 0
+                    }
+                    bufferingSince = 0L
+                    if (netPaused) {
+                        netPaused = false
+                        hideNetTip()
+                        player.play()
+                    }
+                }
+                if (state == Player.STATE_BUFFERING) {
+                    if (bufferingSince == 0L) bufferingSince = System.currentTimeMillis()
+                    handler.removeCallbacks(bufferingWatch)
+                    handler.postDelayed(bufferingWatch, 1200)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (isNetworkError(error)) {
+                    // 断网/网络抖动：先暂停，明确告诉用户是网络问题，别以为软件坏了
+                    if (::player.isInitialized) player.pause()
+                    netPaused = true
+                    showNetTip("网络波动，播放已暂停\n网络恢复后自动继续")
+                    scheduleNetRetry()
+                    return
+                }
                 if (trackIdx + 1 < tracks.size) {
                     trackIdx += 1
                     startTrack()
@@ -367,6 +527,25 @@ class DetailActivity : AppCompatActivity() {
         })
 
         handler.postDelayed(tick, 300)
+    }
+
+    private var bufferingSince = 0L
+
+    private val bufferingWatch = Runnable {
+        if (!::player.isInitialized) return@Runnable
+        if (player.playbackState == Player.STATE_BUFFERING && bufferingSince > 0L &&
+            System.currentTimeMillis() - bufferingSince > 4000L) {
+            showNetTip("网络波动，正在缓冲…")
+        }
+    }
+
+    private fun isNetworkError(e: PlaybackException): Boolean {
+        val codes = intArrayOf(
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        return e.errorCode in codes
     }
     private fun startTrack(autoPlay: Boolean = true) {
         if (trackIdx >= tracks.size) return
@@ -420,10 +599,8 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun goFullscreen() {
-        val i = if (playingIndex >= 0) playingIndex else 0
-        val pos = if (::player.isInitialized) player.currentPosition else 0L
-        if (::player.isInitialized) player.pause()
-        openPlayer(i, pos)
+        // 就地转横屏，同一个播放器继续播，不再开第二个播放页
+        enterFull()
     }
 
     private fun loadDetail() {
@@ -569,26 +746,88 @@ class DetailActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
 
-    // ------------------------------------------------ 横竖屏：铺满 / 锁定 / 平滑旋转
+    // ------------------------------------------------ 横竖屏：就地全屏 / 锁定 / 平滑旋转
 
     private fun isLandscape(): Boolean =
         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    /** 竖屏 16:9 内嵌 + 详情列表；横屏就地铺满 + 全屏控件。同一个播放器实例，不重播、不开第二个页。 */
     private fun applyFit() {
         val land = isLandscape()
         if (::playerView.isInitialized) {
             playerView.resizeMode = if (land) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
-        if (::lockBtn.isInitialized) {
-            lockBtn.visibility = if (land) View.VISIBLE else View.GONE
+        if (::fs.isInitialized) fs.visibility = if (land) View.VISIBLE else View.GONE
+        if (::pvCtrl.isInitialized) pvCtrl.visibility = if (land) View.GONE else View.VISIBLE
+        if (::pvBar.isInitialized) pvBar.visibility = if (land) View.GONE else View.VISIBLE
+        if (::infoBox.isInitialized) infoBox.visibility = if (land) View.GONE else View.VISIBLE
+        if (land) {
+            if (::episodes.isInitialized) updateFsTexts()
+            hideBigPlay()
+            hideSystemBars()
+        } else {
+            if (::episodes.isInitialized) updateFsTexts()
+            exitSystemBars()
+            if (locked) { locked = false }
+            if (::fsLock.isInitialized) { fsLock.text = "🔓"; fsLock.alpha = 1f }
+            if (::fsCtrlBox.isInitialized) { fsCtrlBox.visibility = View.VISIBLE; fsCtrlBox.alpha = 1f }
         }
         if (::playerBox.isInitialized) playerBox.requestLayout()
+        handler.postDelayed({ if (::playerBox.isInitialized) playerBox.requestLayout() }, 240)
+        if (::player.isInitialized) updateFsBar()
     }
 
-    private fun toggleLock() {
+    private val autoHideFs = Runnable {
+        if (::fsCtrlBox.isInitialized && ::player.isInitialized && player.isPlaying && !locked) {
+            fsCtrlBox.visibility = View.GONE
+        }
+    }
+
+    private fun hideSystemBars() {
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    }
+
+    private fun exitSystemBars() {
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
+    override fun onBackPressed() {
+        if (isLandscape()) {
+            exitFull()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    private fun hideBigPlay() {
+        if (::bigPlay.isInitialized) bigPlay.visibility = View.GONE
+    }
+
+    /** ⤢ / 转手机都走这里：把详情页就地转成横屏全屏，播放器不重建 */
+    private fun enterFull() {
+        locked = false
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    }
+
+    /** 横屏 ‹ 或系统转回竖屏：回到详情页，播放继续 */
+    private fun exitFull() {
+        locked = false
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    /** 和 iOS 一样的锁：锁上只留锁按钮，其它控件全部隐藏 */
+    private fun toggleFsLock() {
         locked = !locked
-        lockBtn.text = if (locked) "🔒" else "🔓"
+        fsLock.text = if (locked) "🔒" else "🔓"
+        fsCtrlBox.visibility = if (locked) View.GONE else View.VISIBLE
+        if (::bigPlay.isInitialized) bigPlay.visibility = View.GONE
         requestedOrientation = if (!locked) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR
         } else if (isLandscape()) {
@@ -596,13 +835,238 @@ class DetailActivity : AppCompatActivity() {
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
-        tip.text = if (locked) "已锁定当前方向，再点一次解开" else "已解锁，转动手机可切换"
-        tip.visibility = View.VISIBLE
-        handler.removeCallbacks(tickHideTip)
-        handler.postDelayed(tickHideTip, 1800)
+        // 控件隐藏 3 秒后锁按钮也淡出，点屏幕任意处再出现
+        if (locked) {
+            handler.postDelayed({ if (locked) fsLock.alpha = 0.25f }, 2500)
+        } else {
+            fsLock.alpha = 1f
+            fsCtrlBox.alpha = 1f
+        }
     }
 
-    private val tickHideTip = Runnable { if (::tip.isInitialized) tip.visibility = View.GONE }
+    private fun updateFsTexts() {
+        if (!::fsTitle.isInitialized) return
+        val ep = if (::episodes.isInitialized && playingIndex in episodes.indices) episodes[playingIndex] else null
+        fsTitle.text = if (ep != null) "$name · ${ep.title}" else name
+        if (::fsQuality.isInitialized && ::tracks.isInitialized && tracks.isNotEmpty()) {
+            fsQuality.text = qualityText(trackIdx.coerceIn(0, tracks.size - 1))
+        }
+    }
+
+    private fun qualityText(i: Int): String {
+        val q = if (::tracks.isInitialized && i in tracks.indices) tracks[i].quality else 1080
+        return when {
+            q >= 2160 -> "4K"
+            q >= 1080 -> "1080P"
+            q >= 720 -> "720P"
+            q >= 480 -> "480P"
+            q >= 360 -> "360P"
+            else -> "${q}P"
+        }
+    }
+
+    private fun updateFsBar() {
+        if (!::fsBar.isInitialized || !::player.isInitialized) return
+        val d = player.duration.let { if (it > 0) it else 0L }
+        val p = player.currentPosition.coerceAtLeast(0)
+        fsCur.text = fmt(p)
+        fsRest.text = if (d > 0) "-" + fmt((d - p).coerceAtLeast(0)) else "-00:00"
+        if (fsBar.width > 0) {
+            val pct = if (d > 0) (p.toFloat() / d).coerceIn(0f, 1f) else 0f
+            fsFill.layoutParams = LinearLayout.LayoutParams(
+                (fsBar.width * pct).toInt().coerceAtLeast(0), dp(3))
+        }
+        if (::fsPlay.isInitialized) fsPlay.text = if (player.isPlaying) "❚❚" else "▶"
+        if (::pvPlay.isInitialized) pvPlay.text = if (player.isPlaying) "❚❚" else "▶"
+    }
+
+    // ---- 横屏小控件
+
+    private fun fsPill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 12f
+        gravity = Gravity.CENTER
+        setPadding(dp(11), dp(6), dp(11), dp(6))
+        background = rounded(Color.argb(0x33, 255, 255, 255), dp(15f))
+        setOnClickListener { onClick() }
+    }
+
+    private fun fsIcon(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 20f
+        gravity = Gravity.CENTER
+        setOnClickListener { onClick() }
+    }
+
+    private fun fsTime(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.argb(0xDD, 255, 255, 255))
+        textSize = 11.5f
+        setPadding(dp(4), 0, dp(4), 0)
+    }
+
+    private fun space(w: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(w, 1)
+    }
+
+    // ---- 横屏面板：选集 / 倍速 / 画质
+
+    private fun fsEpisodeSheet() {
+        if (!::episodes.isInitialized || episodes.isEmpty()) return
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setBackgroundColor(Color.argb(0xF2, 0x11, 0x11, 0x11))
+        }
+        panel.addView(label("选集", 15f, Color.WHITE).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, dp(10))
+        })
+        val per = 5
+        var i = 0
+        while (i < episodes.size) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (j in 0 until per) {
+                val idx = i + j
+                if (idx >= episodes.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
+                    continue
+                }
+                row.addView(TextView(this).apply {
+                    text = "${idx + 1}"
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    textSize = 12.5f
+                    background = rounded(
+                        if (idx == playingIndex) Color.argb(220, 10, 132, 255)
+                        else Color.argb(26, 255, 255, 255), dp(7f))
+                    setOnClickListener {
+                        dismissDialog(it)
+                        playAt(idx, 0L)
+                    }
+                }, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+            panel.addView(row)
+            i += per
+        }
+        showPanel(panel)
+    }
+
+    private fun dismissDialog(v: View) {
+        panelDialog?.dismiss()
+        panelDialog = null
+    }
+
+    private fun fsSpeedSheet() {
+        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val labels = speeds.map { if (it == 1f) "1.0×（正常）" else "${it}×" }
+        showList("播放速度", labels) { i ->
+            player.setPlaybackSpeed(speeds[i])
+            if (::fsSpeed.isInitialized) fsSpeed.text = "倍速 ${if (speeds[i] == 1f) "1.0" else speeds[i].toString()}×"
+        }
+    }
+
+    private fun fsQualitySheet() {
+        if (!::tracks.isInitialized || tracks.isEmpty()) return
+        showList("画质", tracks.map { qualityText(tracks.indexOf(it)) }) { i ->
+            if (i != trackIdx) {
+                val pos = if (::player.isInitialized) player.currentPosition else 0L
+                trackIdx = i
+                seekOnce = pos
+                startTrack(true)
+            }
+            if (::fsQuality.isInitialized) fsQuality.text = qualityText(i)
+        }
+    }
+
+    private fun showList(title: String, items: List<String>, onPick: (Int) -> Unit) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setBackgroundColor(Color.argb(0xF2, 0x11, 0x11, 0x11))
+        }
+        panel.addView(label(title, 15f, Color.WHITE).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, dp(8))
+        })
+        items.forEachIndexed { i, s ->
+            panel.addView(TextView(this).apply {
+                text = s
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                setOnClickListener {
+                    dismissDialog(it)
+                    onPick(i)
+                }
+            })
+        }
+        showPanel(panel)
+    }
+
+    private var panelDialog: android.app.Dialog? = null
+
+    private fun showPanel(panel: LinearLayout) {
+        panelDialog?.dismiss()
+        val d = android.app.Dialog(this)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        d.setContentView(panel, android.view.ViewGroup.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.6f).toInt(),
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        d.window?.setGravity(Gravity.CENTER)
+        d.setOnDismissListener { panelDialog = null }
+        panelDialog = d
+        d.show()
+    }
+
+    // ---- 网络波动
+
+    private fun showNetTip(text: String) {
+        if (!::netTip.isInitialized) {
+            tip.text = text
+            tip.visibility = View.VISIBLE
+            return
+        }
+        netTip.text = text
+        netTip.visibility = View.VISIBLE
+        if (!isLandscape()) {
+            netTip.visibility = View.GONE
+            tip.text = text
+            tip.visibility = View.VISIBLE
+        }
+    }
+
+    private fun hideNetTip() {
+        if (::netTip.isInitialized) netTip.visibility = View.GONE
+        if (::tip.isInitialized) tip.visibility = View.GONE
+    }
+
+    private fun scheduleNetRetry() {
+        netRetry?.let { handler.removeCallbacks(it) }
+        val r = object : Runnable {
+            override fun run() {
+                if (!netPaused) return
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                val net = cm.activeNetworkInfo
+                if (net != null && net.isConnected) {
+                    netPaused = false
+                    if (::player.isInitialized) {
+                        hideNetTip()
+                        if (::trackIdx.isInitialized) startTrack(true, player.currentPosition)
+                    }
+                } else {
+                    handler.postDelayed(this, 2000)
+                }
+            }
+        }
+        netRetry = r
+        handler.postDelayed(r, 2000)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
