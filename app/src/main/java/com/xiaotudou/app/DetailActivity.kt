@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -17,6 +18,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
@@ -35,6 +37,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 详情页：顶部内嵌播放器（就地播放、就地选集、右下角进全屏），下方标题 / 简介 / 选集网格。
@@ -65,7 +70,6 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var fsTitle: TextView
     private lateinit var fsCur: TextView
     private lateinit var fsRest: TextView
-    private lateinit var fsBar: LinearLayout
     private lateinit var fsFill: View
     private lateinit var fsPlay: TextView
     private lateinit var fsSpeed: TextView
@@ -75,6 +79,32 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var fsTop: LinearLayout
     private lateinit var netTip: TextView
     private lateinit var pvCtrl: LinearLayout
+    private lateinit var danmaku: DanmakuView
+    private lateinit var ghost: View
+    private lateinit var hud: TextView
+    private lateinit var fsBarWrap: FrameLayout
+    private lateinit var fsTrack: View
+    private lateinit var fsKnob: View
+    private lateinit var dmPill: TextView
+    private val prefs by lazy { getSharedPreferences("xiaotudou", Context.MODE_PRIVATE) }
+    private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private var dmSeq = 0
+    private var dmOn = true
+
+    private enum class Mode { NONE, SEEK, BRIGHT, VOLUME }
+    private var mode = Mode.NONE
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+    private var longPress = false
+    private var baseSeek = 0L
+    private var seekTarget = 0L
+    private var baseBright = 0.5f
+    private var baseVol = 0
+    private var maxVol = 15
+    private var lastTapUp = 0L
+    private var tapRun: Runnable? = null
+    private var baseSpeed = 1f
     private var netPaused = false
     private var netRetry: Runnable? = null
 
@@ -166,6 +196,17 @@ class DetailActivity : AppCompatActivity() {
         }
         playerBox.addView(playerView)
 
+        danmaku = DanmakuView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            dmEnabled = prefs.getBoolean("dm.on", true)
+            textSizeSp = prefs.getFloat("dm.size", 15f)
+            alphaPct = prefs.getFloat("dm.alpha", 0.92f)
+            areaPct = prefs.getFloat("dm.area", 0.52f)
+        }
+        playerBox.addView(danmaku)
+        dmOn = danmaku.dmEnabled
+
         bigPlay = TextView(this).apply {
             text = "▶"
             setTextColor(Color.WHITE)
@@ -197,6 +238,27 @@ class DetailActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         playerBox.addView(epBadge)
+
+        ghost = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        playerBox.addView(ghost)
+
+        hud = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(9), dp(18), dp(9))
+            background = rounded(Color.argb(0xD0, 0, 0, 0), dp(10f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER).apply { topMargin = dp(60) }
+            visibility = View.GONE
+        }
+        playerBox.addView(hud)
+        bigPlay.bringToFront()
 
         // 底部控制条
         pvCtrl = LinearLayout(this).apply {
@@ -259,6 +321,7 @@ class DetailActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         playerBox.addView(fs)
+        dmPill.text = if (dmOn) "弹" else "弹幕关"
         fs.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
                 Color.argb(130, 0, 0, 0), Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(190, 0, 0, 0)))
@@ -283,6 +346,11 @@ class DetailActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         fsTop.addView(fsTitle)
+        dmPill = fsPill("弹") { toggleDm() }
+        fsTop.addView(dmPill)
+        fsTop.addView(space(dp(6)))
+        fsTop.addView(fsPill("弹幕搜") { dmSettings() })
+        fsTop.addView(space(dp(6)))
         fsTop.addView(fsPill("选集") { fsEpisodeSheet() })
         fs.addView(fsTop)
 
@@ -314,27 +382,42 @@ class DetailActivity : AppCompatActivity() {
         }
         fsCur = fsTime("00:00")
         fsRest = fsTime("-00:00")
-        fsBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(6), 0, dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(18), 1f)
-            setOnClickListener { /* 进度条点击由 fsSeek 处理 */ }
+        fsBarWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f)
+            setPadding(dp(8), 0, dp(8), 0)
         }
+        fsTrack = View(this).apply {
+            background = rounded(Color.argb(0x3D, 255, 255, 255), dp(2f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.CENTER_VERTICAL)
+        }
+        fsBarWrap.addView(fsTrack)
         fsFill = View(this).apply {
-            setBackgroundColor(accent)
-            layoutParams = LinearLayout.LayoutParams(0, dp(3))
+            background = rounded(Color.WHITE, dp(2f))
+            layoutParams = FrameLayout.LayoutParams(0, dp(4), Gravity.CENTER_VERTICAL)
         }
-        fsBar.addView(fsFill)
-        fsBar.setOnTouchListener { v, e ->
+        fsBarWrap.addView(fsFill)
+        fsKnob = View(this).apply {
+            background = rounded(Color.WHITE, dp(7f))
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER_VERTICAL)
+        }
+        fsBarWrap.addView(fsKnob)
+        fsBarWrap.setOnTouchListener { v, e ->
             if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE) {
-                val pct = (e.x / v.width.toFloat()).coerceIn(0f, 1f)
+                val usable = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1)
+                val pct = ((e.x - v.paddingLeft) / usable.toFloat()).coerceIn(0f, 1f)
                 val d = if (::player.isInitialized) player.duration else 0L
-                if (d > 0) { player.seekTo((d * pct).toLong()); updateFsBar() }
+                if (d > 0) {
+                    player.seekTo((d * pct).toLong())
+                    drawFsProgress(pct)
+                    fsCur.text = fmt((d * pct).toLong())
+                    fsRest.text = "-" + fmt((d - (d * pct).toLong()).coerceAtLeast(0))
+                }
             }
             true
         }
         fsRow1.addView(fsCur)
-        fsRow1.addView(fsBar)
+        fsRow1.addView(fsBarWrap)
         fsRow1.addView(fsRest)
         fsCtrlBox.addView(fsRow1)
 
@@ -457,6 +540,8 @@ class DetailActivity : AppCompatActivity() {
         infoBox.addView(tip)
 
         setContentView(scroll)
+
+        setupGesture()
 
         lastOrientation = resources.configuration.orientation
         applyFit()
@@ -581,6 +666,8 @@ class DetailActivity : AppCompatActivity() {
         tip.text = ""
         bigPlay.visibility = View.GONE
         highlightEpisodes()
+        if (::danmaku.isInitialized) danmaku.items = emptyList()
+        loadDanmaku()
 
         lifecycleScope.launch {
             try {
@@ -869,18 +956,28 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun updateFsBar() {
-        if (!::fsBar.isInitialized || !::player.isInitialized) return
+        if (!::fsCur.isInitialized || !::player.isInitialized) return
         val d = player.duration.let { if (it > 0) it else 0L }
         val p = player.currentPosition.coerceAtLeast(0)
         fsCur.text = fmt(p)
         fsRest.text = if (d > 0) "-" + fmt((d - p).coerceAtLeast(0)) else "-00:00"
-        if (fsBar.width > 0) {
-            val pct = if (d > 0) (p.toFloat() / d).coerceIn(0f, 1f) else 0f
-            fsFill.layoutParams = LinearLayout.LayoutParams(
-                (fsBar.width * pct).toInt().coerceAtLeast(0), dp(3))
-        }
+        val pct = if (d > 0) (p.toFloat() / d).coerceIn(0f, 1f) else 0f
+        drawFsProgress(pct)
         if (::fsPlay.isInitialized) fsPlay.text = if (player.isPlaying) "❚❚" else "▶"
         if (::pvPlay.isInitialized) pvPlay.text = if (player.isPlaying) "❚❚" else "▶"
+    }
+
+    private fun drawFsProgress(pct: Float) {
+        if (!::fsBarWrap.isInitialized || !::fsFill.isInitialized) return
+        val w = (fsBarWrap.width - fsBarWrap.paddingLeft - fsBarWrap.paddingRight).coerceAtLeast(0)
+        if (w <= 0) return
+        val fw = (w * pct).toInt().coerceIn(0, w)
+        fsFill.layoutParams = FrameLayout.LayoutParams(fw, dp(4), Gravity.CENTER_VERTICAL)
+        if (::fsKnob.isInitialized) {
+            fsKnob.layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER_VERTICAL).apply {
+                leftMargin = (fw - dp(7)).coerceAtLeast(0)
+            }
+        }
     }
 
     // ---- 横屏小控件
@@ -1015,16 +1112,314 @@ class DetailActivity : AppCompatActivity() {
 
     private fun showPanel(panel: LinearLayout) {
         panelDialog?.dismiss()
+        val dm = resources.displayMetrics
+        val w = (dm.widthPixels * 0.62f).toInt()
+        val maxH = (dm.heightPixels * 0.72f).toInt()
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val h = panel.measuredHeight.coerceAtMost(maxH)
+        val sv = ScrollView(this).apply {
+            addView(panel, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            isFillViewport = true
+            setBackgroundColor(Color.argb(0xF2, 0x11, 0x11, 0x11))
+        }
         val d = android.app.Dialog(this)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        d.setContentView(panel, android.view.ViewGroup.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.6f).toInt(),
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        d.setContentView(sv, android.view.ViewGroup.LayoutParams(w, h))
         d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         d.window?.setGravity(Gravity.CENTER)
         d.setOnDismissListener { panelDialog = null }
         panelDialog = d
         d.show()
+    }
+
+    // ---- 手势：左右滑进度 / 左半屏亮度 右半屏音量 / 长按 2 倍 / 双击暂停
+
+    private val longPressRun = Runnable {
+        if (!::player.isInitialized) return@Runnable
+        longPress = true
+        baseSpeed = player.playbackParameters.speed.let { if (it > 0f) it else 1f }
+        player.setPlaybackSpeed(baseSpeed * 2f)
+        showHud("2× 快进中")
+    }
+
+    private fun setupGesture() {
+        ghost.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x
+                    downY = e.y
+                    moved = false
+                    longPress = false
+                    mode = Mode.NONE
+                    baseSeek = if (::player.isInitialized) player.currentPosition else 0L
+                    baseVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    maxVol = max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                    baseBright = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                    handler.removeCallbacks(longPressRun)
+                    handler.postDelayed(longPressRun, 550)
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - downX
+                    val dy = e.y - downY
+                    if (!moved && isLandscape() && (abs(dx) > dp(9f) || abs(dy) > dp(9f))) {
+                        moved = true
+                        handler.removeCallbacks(longPressRun)
+                        mode = when {
+                            abs(dx) > abs(dy) -> Mode.SEEK
+                            downX < playerBox.width / 2f -> Mode.BRIGHT
+                            else -> Mode.VOLUME
+                        }
+                        baseSeek = if (::player.isInitialized) player.currentPosition else 0L
+                    }
+                    if (moved) {
+                        when (mode) {
+                            Mode.SEEK -> {
+                                val d = if (::player.isInitialized) player.duration else 0L
+                                if (d > 0) {
+                                    val delta = (dx / max(1f, playerBox.width.toFloat())) * d * 1.6f
+                                    seekTarget = (baseSeek + delta.toLong()).coerceIn(0L, d)
+                                    showHud("${fmt(seekTarget)} / ${fmt(d)}")
+                                    drawFsProgress((seekTarget.toFloat() / d).coerceIn(0f, 1f))
+                                    if (::fsCur.isInitialized) {
+                                        fsCur.text = fmt(seekTarget)
+                                        fsRest.text = "-" + fmt(d - seekTarget)
+                                    }
+                                }
+                            }
+                            Mode.BRIGHT -> {
+                                val v = (baseBright - dy / max(1f, playerBox.height.toFloat()) * 1.4f)
+                                    .coerceIn(0.02f, 1f)
+                                val lp = window.attributes
+                                lp.screenBrightness = v
+                                window.attributes = lp
+                                showHud("亮度 ${(v * 100).roundToInt()}%")
+                            }
+                            Mode.VOLUME -> {
+                                val v = (baseVol - dy / max(1f, playerBox.height.toFloat()) * maxVol * 1.2f).roundToInt()
+                                val target = v.coerceIn(0, maxVol)
+                                if (target != audio.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+                                    try {
+                                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                                    } catch (ignored: Exception) {
+                                    }
+                                }
+                                showHud("音量 $target / $maxVol")
+                            }
+                            Mode.NONE -> {}
+                        }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPressRun)
+                    if (longPress) {
+                        longPress = false
+                        if (::player.isInitialized) player.setPlaybackSpeed(baseSpeed)
+                        hideHud()
+                    } else if (!moved) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapUp < 260) {
+                            lastTapUp = 0L
+                            tapRun?.let { handler.removeCallbacks(it) }
+                            tapRun = null
+                            if (::player.isInitialized) {
+                                if (player.isPlaying) player.pause() else player.play()
+                            }
+                        } else {
+                            lastTapUp = now
+                            var r: Runnable? = null
+                            r = Runnable {
+                                if (tapRun === r) {
+                                    tapRun = null
+                                    tapChrome()
+                                }
+                            }
+                            tapRun = r
+                            handler.postDelayed(r, 250)
+                        }
+                    } else {
+                        if (mode == Mode.SEEK && ::player.isInitialized) {
+                            player.seekTo(seekTarget)
+                            danmaku.setPosition(seekTarget)
+                        }
+                        mode = Mode.NONE
+                        hideHud()
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPressRun)
+                    mode = Mode.NONE
+                    hideHud()
+                    true
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    /** 单击：横屏收起/展开控件，竖屏和以前一样只把大播放键收掉 */
+    private fun tapChrome() {
+        if (!isLandscape()) {
+            if (::player.isInitialized && player.isPlaying) setOverlay(false)
+            return
+        }
+        if (!::fsCtrlBox.isInitialized) return
+        val show = fsCtrlBox.visibility != View.VISIBLE
+        fsCtrlBox.visibility = if (show) View.VISIBLE else View.GONE
+        if (::fsTop.isInitialized && !locked) fsTop.visibility = if (show) View.VISIBLE else View.GONE
+        handler.removeCallbacks(autoHideFs)
+        if (show) handler.postDelayed(autoHideFs, 3000)
+    }
+
+    private fun showHud(text: String) {
+        if (!::hud.isInitialized) return
+        hud.text = text
+        hud.visibility = View.VISIBLE
+        handler.removeCallbacks(hideHudRun)
+        handler.postDelayed(hideHudRun, 1400)
+    }
+
+    private val hideHudRun = Runnable { if (::hud.isInitialized) hud.visibility = View.GONE }
+
+    private fun hideHud() {
+        if (::hud.isInitialized) hud.visibility = View.GONE
+    }
+
+    // ---- 弹幕：按集自动匹配 + 手动搜
+
+    private fun toggleDm() {
+        dmOn = !dmOn
+        danmaku.dmEnabled = dmOn
+        prefs.edit().putBoolean("dm.on", dmOn).apply()
+        if (::dmPill.isInitialized) dmPill.text = if (dmOn) "弹" else "弹幕关"
+        if (dmOn) {
+            if (!::danmaku.isInitialized || danmaku.items.isEmpty()) loadDanmaku()
+        } else {
+            danmaku.items = emptyList()
+            showHud("弹幕已关")
+        }
+    }
+
+    private fun loadDanmaku() {
+        if (!::episodes.isInitialized || episodes.isEmpty() || playingIndex < 0) return
+        if (!dmOn) return
+        val seq = ++dmSeq
+        danmaku.items = emptyList()
+        val epNo = playingIndex + 1
+        val fixed = prefs.getInt("dm.ep_${vid}_$epNo", 0)
+        lifecycleScope.launch {
+            try {
+                val list = if (fixed > 0) {
+                    DanmakuClient.comments(this@DetailActivity, fixed)
+                } else {
+                    DanmakuClient.autoLoad(this@DetailActivity, name, epNo)
+                }
+                if (seq != dmSeq) return@launch
+                danmaku.items = list
+                if (list.isEmpty()) showHud("本集没匹配到弹幕，点「弹幕搜」手动搜")
+                else showHud("弹幕 ${list.size} 条")
+            } catch (e: Exception) {
+                if (seq == dmSeq) showHud("弹幕加载失败，点「弹幕搜」手动搜")
+            }
+        }
+    }
+
+    private fun dmSettings() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setBackgroundColor(Color.argb(0xF2, 0x11, 0x11, 0x11))
+        }
+        panel.addView(label("搜弹幕", 15f, Color.WHITE).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val input = EditText(this).apply {
+            setText(name)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(0x80, 255, 255, 255))
+            textSize = 13f
+            setSingleLine(true)
+            setBackgroundColor(Color.argb(0x22, 255, 255, 255))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        panel.addView(input, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val go = TextView(this).apply {
+            text = "搜索"
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 13f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.argb(220, 10, 132, 255), dp(8f))
+            setOnClickListener {
+                val kw = input.text.toString().trim()
+                if (kw.isEmpty()) return@setOnClickListener
+                panelDialog?.dismiss()
+                panelDialog = null
+                searchDm(kw)
+            }
+        }
+        panel.addView(go, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+        showPanel(panel)
+    }
+
+    private fun searchDm(kw: String) {
+        showHud("搜弹幕中…")
+        lifecycleScope.launch {
+            try {
+                val groups = DanmakuClient.search(kw)
+                if (groups.isEmpty()) {
+                    showHud("没搜到「$kw」的弹幕库条目")
+                    return@launch
+                }
+                val titles = groups.map { "${it.title}（${it.eps.size} 集）" }
+                showList("选片源", titles) { i -> pickDmEpisode(groups[i]) }
+            } catch (e: Exception) {
+                showHud("搜索失败：${e.message}")
+            }
+        }
+    }
+
+    private fun pickDmEpisode(g: DanmakuClient.Group) {
+        val titles = g.eps.mapIndexed { i, p -> "${i + 1}. ${p.second}" }
+        showList("${g.title} · 选哪一集", titles) { i ->
+            val epId = g.eps[i].first
+            prefs.edit().putInt("dm.ep_${vid}_${i + 1}", epId).apply()
+            val curNo = playingIndex + 1
+            if (i + 1 == curNo) {
+                prefs.edit().putInt("dm.ep_${vid}_$curNo", epId).apply()
+            }
+            loadDanmakuById(epId)
+        }
+    }
+
+    private fun loadDanmakuById(epId: Int) {
+        val seq = ++dmSeq
+        danmaku.items = emptyList()
+        showHud("弹幕加载中…")
+        lifecycleScope.launch {
+            try {
+                val list = DanmakuClient.comments(this@DetailActivity, epId)
+                if (seq != dmSeq) return@launch
+                danmaku.items = list
+                showHud(if (list.isEmpty()) "这一集没有弹幕" else "弹幕 ${list.size} 条")
+            } catch (e: Exception) {
+                if (seq == dmSeq) showHud("弹幕加载失败")
+            }
+        }
     }
 
     // ---- 网络波动
