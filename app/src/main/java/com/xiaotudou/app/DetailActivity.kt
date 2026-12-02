@@ -1222,6 +1222,8 @@ class DetailActivity : AppCompatActivity() {
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    // 已经长按进 2× 后，滑动不再调亮度/音量/进度
+                    if (longPress) return@setOnTouchListener true
                     // 长按 2× 期间不响应任何滑动
                     if (longPress) return@setOnTouchListener true
                     val dx = e.x - downX
