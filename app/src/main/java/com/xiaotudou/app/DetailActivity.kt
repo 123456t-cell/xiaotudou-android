@@ -72,6 +72,7 @@ class DetailActivity : AppCompatActivity() {
     private lateinit var fsQuality: TextView
     private lateinit var fsCtrlBox: LinearLayout
     private lateinit var fsLock: TextView
+    private lateinit var fsTop: LinearLayout
     private lateinit var netTip: TextView
     private lateinit var pvCtrl: LinearLayout
     private var netPaused = false
@@ -265,7 +266,7 @@ class DetailActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         })
 
-        val fsTop = LinearLayout(this).apply {
+        fsTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(12), dp(8))
@@ -773,6 +774,7 @@ class DetailActivity : AppCompatActivity() {
             if (locked) { locked = false }
             if (::fsLock.isInitialized) { fsLock.text = "🔓"; fsLock.alpha = 1f }
             if (::fsCtrlBox.isInitialized) { fsCtrlBox.visibility = View.VISIBLE; fsCtrlBox.alpha = 1f }
+            if (::fsTop.isInitialized) fsTop.visibility = View.VISIBLE
         }
         if (::playerBox.isInitialized) playerBox.requestLayout()
         handler.postDelayed({ if (::playerBox.isInitialized) playerBox.requestLayout() }, 240)
@@ -828,6 +830,7 @@ class DetailActivity : AppCompatActivity() {
         locked = !locked
         fsLock.text = if (locked) "🔒" else "🔓"
         fsCtrlBox.visibility = if (locked) View.GONE else View.VISIBLE
+        if (::fsTop.isInitialized) fsTop.visibility = if (locked) View.GONE else View.VISIBLE
         if (::bigPlay.isInitialized) bigPlay.visibility = View.GONE
         requestedOrientation = if (!locked) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR
