@@ -322,7 +322,6 @@ class DetailActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         playerBox.addView(fs)
-        dmPill.text = if (dmOn) "弹" else "弹幕关"
         fs.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
                 Color.argb(130, 0, 0, 0), Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(190, 0, 0, 0)))
@@ -354,6 +353,7 @@ class DetailActivity : AppCompatActivity() {
         fsTop.addView(space(dp(6)))
         fsTop.addView(fsPill("选集") { fsEpisodeSheet() })
         fs.addView(fsTop)
+        dmPill.text = if (dmOn) "弹" else "弹幕关"
 
         // 左中锁：和 iOS 一样，锁上后只留这一个按钮，点一下解锁
         fsLock = TextView(this).apply {
