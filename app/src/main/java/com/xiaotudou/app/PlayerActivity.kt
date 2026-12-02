@@ -13,7 +13,11 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -29,6 +33,8 @@ class PlayerActivity : AppCompatActivity() {
     private var eps: List<Wencai.Ep> = emptyList()
     private var index = 0
     private var loading = false
+    private var candidates: List<String> = emptyList()
+    private var attempt = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,8 +112,31 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(root)
         hideSystemBars()
 
-        player = ExoPlayer.Builder(this).build()
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(Wencai.USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(20000)
+
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
         playerView.player = player
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) hideTip()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                attempt += 1
+                if (attempt < candidates.size) {
+                    startCandidate()
+                } else {
+                    showTip("播放失败：${error.errorCodeName}")
+                }
+            }
+        })
 
         if (eps.isEmpty()) {
             showTip("这一集没有播放数据")
@@ -121,21 +150,32 @@ class PlayerActivity : AppCompatActivity() {
         if (i < 0 || i >= eps.size) return
         loading = true
         index = i
+        candidates = emptyList()
+        attempt = 0
         epLabel.text = "${eps[i].title}  ·  ${i + 1}/${eps.size}"
         showTip("解析中…")
         lifecycleScope.launch {
             try {
-                val url = Wencai.play(eps[i].nid, vid)
-                player.setMediaItem(MediaItem.fromUri(url))
-                player.prepare()
-                player.play()
-                hideTip()
+                candidates = Wencai.playLines(eps[i].nid, vid)
+                attempt = 0
+                startCandidate()
             } catch (e: Exception) {
-                showTip("播放失败：${e.message}")
+                showTip("解析失败：${e.message}")
             } finally {
                 loading = false
             }
         }
+    }
+
+    private fun startCandidate() {
+        if (attempt >= candidates.size) {
+            showTip("这一段所有清晰度都打不开")
+            return
+        }
+        showTip("加载 ${attempt + 1}/${candidates.size} 档…")
+        player.setMediaItem(MediaItem.fromUri(candidates[attempt]))
+        player.prepare()
+        player.play()
     }
 
     private fun parseEps(json: String?): List<Wencai.Ep> {

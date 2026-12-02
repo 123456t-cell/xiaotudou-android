@@ -61,7 +61,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(7), dp(12), dp(7))
             background = rounded(Color.parseColor("#2A2A2E"), dp(16f))
         }
-        search.setOnClickListener { askKeyword() }
+        search.setOnClickListener {
+            startActivity(Intent(this@MainActivity, SearchActivity::class.java))
+        }
         header.addView(search)
         root.addView(header)
 
@@ -199,41 +201,6 @@ class MainActivity : AppCompatActivity() {
         i.putExtra("area", vod.area)
         i.putExtra("content", vod.content)
         startActivity(i)
-    }
-
-    private fun askKeyword() {
-        val input = EditText(this).apply {
-            hint = "剧名"
-            setSingleLine()
-        }
-        AlertDialog.Builder(this)
-            .setTitle("搜索")
-            .setView(input)
-            .setPositiveButton("搜") { _, _ ->
-                val kw = input.text.toString().trim()
-                if (kw.isEmpty()) return@setPositiveButton
-                doSearch(kw)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun doSearch(kw: String) {
-        if (loading) return
-        loading = true
-        adapter.clear()
-        showStatus("搜索「$kw」…")
-        lifecycleScope.launch {
-            try {
-                val vods = Wencai.search(kw)
-                adapter.add(vods)
-                showStatus(if (vods.isEmpty()) "没搜到" else "「$kw」共 ${vods.size} 部")
-            } catch (e: Exception) {
-                showStatus("搜索失败：${e.message}")
-            } finally {
-                loading = false
-            }
-        }
     }
 
     private fun rounded(color: Int, radius: Float): GradientDrawable =

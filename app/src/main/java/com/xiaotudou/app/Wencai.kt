@@ -18,7 +18,7 @@ object Wencai {
 
     private const val BASE = "https://www.sizhengxt.com"
     private const val SECRET = "cb808529bae6b6be45ecfab29a4889bc"
-    private const val UA =
+    const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36"
 
     val categories: List<Pair<String, String>> = listOf(
@@ -79,7 +79,7 @@ object Wencai {
             c.requestMethod = "GET"
             c.connectTimeout = 15000
             c.readTimeout = 20000
-            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("User-Agent", USER_AGENT)
             c.setRequestProperty("Accept", "application/json, text/plain, */*")
             c.setRequestProperty("client-type", "1")
             c.setRequestProperty("authorization", "")
@@ -178,28 +178,33 @@ object Wencai {
 
     /**
      * 解析出可直接播放的 m3u8。
-     * @param quality 0 自动（取最高免费档）、1080、720、480
+     * @param quality 0 自动（取最高档）、1080、720、480
      */
     suspend fun play(nid: String, vid: String, quality: Int = 0): String = withContext(Dispatchers.IO) {
+        val lines = playLines(nid, vid)
+        if (lines.isEmpty()) throw IOException("没有拿到播放地址")
+        lines.first()
+    }
+
+    /**
+     * 一次拿到全部分辨率的直链，按 1080/720/480 从高到低排好。
+     * needLogin 只是站点标记，实测带不带都能直接拉流，所以不做过滤。
+     */
+    suspend fun playLines(nid: String, vid: String): List<String> = withContext(Dispatchers.IO) {
         val body = call(
             "/api/mw-movie/anonymous/v2/video/episode/url",
             mapOf("id" to vid, "nid" to nid)
         )
         val arr = JSONObject(body).optJSONObject("data")?.optJSONArray("list")
-            ?: throw IOException("没有拿到播放地址")
-        var best: Line? = null
-        var hit: Line? = null
+        if (arr == null) throw IOException("没有拿到播放地址")
+        val lines = ArrayList<Line>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url", "")
             if (url.isEmpty()) continue
-            val res = o.optInt("resolution", 0)
-            val free = !o.optBoolean("needLogin", false)
-            val line = Line(res, url)
-            if (free && (best == null || res > best!!.quality)) best = line
-            if (quality > 0 && res == quality) hit = line
+            lines.add(Line(o.optInt("resolution", 0), url))
         }
-        val chosen = hit ?: best ?: throw IOException("没有可用的播放地址")
-        chosen.url
+        lines.sortedByDescending { it.quality }.map { it.url }
     }
 }
+
